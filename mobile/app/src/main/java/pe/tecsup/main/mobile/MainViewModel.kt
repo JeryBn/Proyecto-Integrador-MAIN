@@ -297,7 +297,11 @@ class MainViewModel : ViewModel() {
                 if (api === client) accountMessage = success
             } catch (error: Exception) {
                 if (api === client) {
-                    if (error is SessionExpired) expireSession() else accountError = friendly(error)
+                    when(error){
+                        is SessionExpired -> expireSession()
+                        is GradeConflict -> { gradeConflict=true;accountError=error.message.orEmpty() }
+                        else -> accountError=friendly(error)
+                    }
                 }
             } finally { if (api === client) accountBusy = false }
         }
@@ -337,9 +341,12 @@ class MainViewModel : ViewModel() {
     var teachingCourse by mutableStateOf<Course?>(null)
     var teachingGrades by mutableStateOf<List<StudentGrades>>(emptyList())
         private set
+    var gradeConflict by mutableStateOf(false)
+        private set
+    fun clearGradeConflict(){gradeConflict=false;accountError=""}
     fun openTeaching(course:Course) {
         if(accountBusy)return
-        teachingGrades=emptyList(); teachingCourse=course
+        clearGradeConflict();teachingGrades=emptyList(); teachingCourse=course
         loadTeaching()
     }
     fun loadTeaching() = accountOperation { client ->
@@ -347,7 +354,7 @@ class MainViewModel : ViewModel() {
         val result=withContext(Dispatchers.IO){client.teachingGrades(course.id)}
         if(api===client && teachingCourse==course)teachingGrades=result
     }
-    fun saveGrade(student:Long,assessment:String,score:String,maximum:String,expected:String,onSaved:()->Unit) = accountOperation("Nota guardada.") { client ->
+    fun saveGrade(student:Long,assessment:String,score:String,maximum:String,expected:Long,onSaved:()->Unit) = accountOperation("Nota guardada.") { client ->
         val course=teachingCourse ?: return@accountOperation
         val result=withContext(Dispatchers.IO){client.saveGrade(course.id,student,assessment,score,maximum,expected);client.teachingGrades(course.id)}
         if(api===client && teachingCourse==course){teachingGrades=result;onSaved()}

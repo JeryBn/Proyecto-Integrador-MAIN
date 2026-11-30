@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.urls import path
 from administration import views
 from administration import academic
@@ -9,11 +10,13 @@ from administration import appeals
 from administration import review_accounts
 from administration import school
 from administration import account_access
+from administration.assistant import assistant
 
 handler404 = 'administration.views.api_not_found'
 handler500 = 'administration.views.api_server_error'
 
 urlpatterns = [
+    path('api/admin/v1/assistant', assistant),
     path('api/admin/access/requests', account_access.requests),
     path('api/admin/v1/users/<str:username>/contact', account_access.contact),
     path('api/admin/v1/users/<str:username>/invitation', account_access.invitation),
@@ -22,6 +25,7 @@ urlpatterns = [
     path('api/admin/school/years', school.years),
     path('api/admin/school/active-period', school.active_period),
     path('api/admin/school/classrooms', school.classrooms),
+    path('api/admin/school/classrooms/<str:item_id>', school.classrooms),
     path('api/admin/school/assignments', school.assignments),
     path('api/admin/school/enrollments', school.enrollments),
     path('api/admin/school/marks', school.marks),
@@ -48,6 +52,7 @@ urlpatterns = [
     path('api/admin/v1/timetable/<str:slot_id>', scheduling.timetable),
     path('api/admin/v1/courses/<int:item_id>/grades', grades.save),
     path('api/admin/v1/users', identity.users),
+    path('api/admin/v1/user-directory', identity.user_directory),
     path('api/admin/v1/users/<str:username>/reset-password', identity.change_account, {'action':'reset-password'}),
     path('api/admin/v1/users/<str:username>/enable', identity.change_account, {'action':'enable'}),
     path('api/admin/v1/users/<str:username>/disable', identity.change_account, {'action':'disable'}),
@@ -67,3 +72,11 @@ urlpatterns = [
     path('api/admin/cursos', views.courses), path('api/admin/actividades', views.activities),
     path('api/admin/actividades/<int:item_id>', views.detail),
 ]
+
+if settings.WEB_ACCESS_ENABLED:
+    from administration import web_access
+
+    urlpatterns += [
+        path('api/acceso/csrf', web_access.csrf),
+        path('api/acceso/login', web_access.login),
+    ]

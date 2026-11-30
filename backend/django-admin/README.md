@@ -41,6 +41,25 @@ El iniciador establece `MAIN_ADMIN_LEGACY_ENABLED=false`: las antiguas rutas adm
 
 `scripts/verificar_arquitectura_compartida.py` prueba por HTTP los dos backends reales sobre MySQL. Configurar `MAIN_TEST_ADMIN_PASSWORD`, `MAIN_TEST_STUDENT_PASSWORD` y cuentas sintéticas. Modo `create`: 19 comprobaciones y una actividad nueva; modo `verify`: 16 comprobaciones de la misma actividad después del reinicio. El JSON de evidencia no contiene secretos. No ejecutar sobre datos reales.
 
+## Aprovisionar y recuperar ADMIN en Compose local
+
+Ejecuta el aprovisionamiento después de `docker compose up --wait`. Spring aplica Flyway y Django espera a Spring antes de aplicar sus migraciones de sesión.
+
+```powershell
+docker compose exec django-admin python manage.py provision_admin --username admin --name Administrador --prompt
+docker compose exec django-admin python manage.py provision_admin --username admin
+```
+
+El primer comando crea la identidad solo si falta. Si ya existe, el nombre indicado debe coincidir. Sin `--name`, la operación valida un ADMIN existente sin pedir una contraseña. OCI continúa usando `MAIN_ADMIN_INITIAL_PASSWORD` ingresado por el servicio de aprovisionamiento desde su archivo de secretos.
+
+Con acceso autorizado a la consola de Django, recuperar únicamente la cuenta indicada:
+
+```powershell
+docker compose exec django-admin python manage.py recover_admin_password --username admin --confirm admin --prompt
+```
+
+El comando mantiene el rol y el estado de habilitación, invalida las sesiones anteriores por la huella de contraseña, revoca los códigos pendientes y exige cambio de contraseña en el siguiente inicio. La auditoría registra la operación con el usuario objetivo. Para automatización autorizada, inyecta `MAIN_ADMIN_RECOVERY_PASSWORD` por un canal privado únicamente para el proceso de recuperación.
+
 La prueba Android `SharedArchitectureUiTest` recibe `sharedActivityId` como argumento y consulta el registro creado por Django a través de Spring. El ID debe corresponder al ensayo sintético, no a una actividad de producción.
 
 Referencias: [modelos sobre tablas existentes](https://docs.djangoproject.com/en/5.2/howto/legacy-databases/), [CSRF](https://docs.djangoproject.com/en/5.2/howto/csrf/), [bases compatibles](https://docs.djangoproject.com/en/5.2/ref/databases/).

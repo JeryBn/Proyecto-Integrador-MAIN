@@ -5,6 +5,7 @@ COPY backend/django-admin/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/django-admin .
 COPY backend/springboot/src/main/resources/static /app/backend/springboot/src/main/resources/static
+COPY backend/springboot/src/main/resources/assistant-safety.json /app/backend/springboot/src/main/resources/assistant-safety.json
 COPY database/seed.sql /app/database/seed.sql
 EXPOSE 8000
 CMD ["sh","-c","python manage.py migrate --noinput && waitress-serve --listen=0.0.0.0:8000 --threads=4 main_admin.wsgi:application"]

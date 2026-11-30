@@ -5,6 +5,8 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from django.conf import settings
 from django.db import connection, transaction, IntegrityError
+from django.db.models import BooleanField, Count, Q
+from django.db.models.expressions import RawSQL
 from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods, require_POST, require_GET
 from .models import SharedUser
@@ -33,6 +35,72 @@ def password(value):
 def account_data(user):
     return dict(username=user.username, name=user.display_name, role=user.role, enabled=user.enabled,
                 alumnoId=user.alumno_id, docenteId=user.docente_id, archived=user.archived)
+
+
+@require_GET
+@admin_only
+@transaction.atomic
+def user_directory(request):
+    page = pagination(request)
+    filters = request.GET
+    query = ' '.join(filters.get('q', '').split())
+    role = filters.get('role', '')
+    status = filters.get('status', '')
+    archived = filters.get('archived', 'false')
+    known = {'q', 'role', 'status', 'archived', 'offset', 'limit'}
+    if (page is None or set(filters) - known or any(len(values) != 1 for _, values in filters.lists())
+            or len(query) > 100 or any(ord(char) < 32 for char in query)
+            or role not in ('', 'ALUMNO', 'DOCENTE', 'FAMILIAR', 'ADMIN', 'REVIEWER')
+            or status not in ('', 'ACTIVE', 'PENDING', 'DISABLED')
+            or archived not in ('true', 'false') or (archived == 'true' and status)):
+        return error(400, 'VALIDATION_ERROR', 'Filtros o paginación del directorio inválidos.')
+    offset, limit = page
+    summary = SharedUser.objects.aggregate(
+        total=Count('pk'),
+        active=Count('pk', filter=Q(archived=False, enabled=True)),
+        inactive=Count('pk', filter=Q(archived=False, enabled=False)),
+        archived=Count('pk', filter=Q(archived=True)),
+    )
+    # Audit evidence survives an expired or still-unissued invitation. Later account
+    # management events supersede the initial state, including same-second writes.
+    pending_evidence = RawSQL(
+        """EXISTS (
+            SELECT 1 FROM account_access_token t
+            WHERE t.username = main_user.username AND t.purpose IN (%s, %s)
+              AND t.used_at IS NULL AND t.expires_at > %s
+        ) OR EXISTS (
+            SELECT 1 FROM administrative_audit initial
+            WHERE initial.subject = main_user.username AND initial.action = %s
+              AND NOT EXISTS (
+                SELECT 1 FROM administrative_audit later
+                WHERE later.subject = initial.subject AND later.occurred_at >= initial.occurred_at
+                  AND later.action IN (%s, %s, %s, %s)
+              )
+        )""",
+        ('ACTIVATE', 'VERIFY_FAMILY', datetime.now(ZoneInfo(settings.TIME_ZONE)).replace(tzinfo=None),
+         'ACCOUNT_ACTIVATION_REQUIRED', 'ACCOUNT_ENABLED', 'ACCOUNT_DISABLED', 'ACCOUNT_ARCHIVED',
+         'ACCOUNT_RESTORED'),
+        output_field=BooleanField(),
+    )
+    users = SharedUser.objects.filter(archived=archived == 'true').annotate(pending_evidence=pending_evidence)
+    if role:
+        users = users.filter(role=role)
+    for word in query.split():
+        users = users.filter(Q(username__icontains=word) | Q(display_name__icontains=word))
+    if status:
+        users = users.filter(enabled=status == 'ACTIVE')
+        if status != 'ACTIVE':
+            users = users.filter(pending_evidence=status == 'PENDING')
+    total = users.count()
+    page_count = (total + limit - 1) // limit
+    offset = min(offset, max(0, page_count - 1) * limit)
+    items = []
+    for user in users.order_by('username')[offset:offset + limit]:
+        state = ('ARCHIVED' if user.archived else 'ACTIVE' if user.enabled
+                 else 'PENDING' if user.pending_evidence else 'DISABLED')
+        items.append(dict(account_data(user), status=state))
+    return JsonResponse(dict(items=items, total=total, offset=offset, limit=limit, pageCount=page_count,
+                             hasNext=offset + limit < total, summary=summary))
 
 
 def mutation(view):
@@ -96,6 +164,8 @@ def users(request):
     user = SharedUser.objects.create(username=username, display_name=name, role=role, password_hash=hashed,
                                     enabled=not activation_required, alumno_id=student, docente_id=teacher)
     record(request, 'ACCOUNT_CREATED', username)
+    if activation_required:
+        record(request, 'ACCOUNT_ACTIVATION_REQUIRED', username)
     return JsonResponse(account_data(user), status=201)
 
 

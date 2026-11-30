@@ -9,9 +9,9 @@ import static org.junit.jupiter.api.Assertions.*;
 class PersistenceRestartTest {
  @TempDir Path directory;
  private org.springframework.context.ConfigurableApplicationContext open(){
-  return new SpringApplicationBuilder(MainApplication.class).run("--server.port=0",
+  return new SpringApplicationBuilder(MainApplication.class, pe.tecsup.main.AdminTestFixture.class).run("--server.port=0",
    "--spring.datasource.url=jdbc:h2:file:"+directory.resolve("persistent").toAbsolutePath()+";DB_CLOSE_ON_EXIT=FALSE",
-   "--main.demo.enabled=true","--main.admin.username=admin_restart","--main.admin.password=SyntheticRestart2026!");
+   "--main.demo.enabled=true","--test.admin.username=admin_restart","--test.admin.password=SyntheticRestart2026!");
  }
  @Test void identitiesSettingsRelationshipsAndTimetableSurviveRestart(){
   String conversation;

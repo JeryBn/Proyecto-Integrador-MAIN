@@ -20,6 +20,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static org.junit.jupiter.api.Assertions.*;
 
+@org.springframework.context.annotation.Import(pe.tecsup.main.AdminTestFixture.class)
 @SpringBootTest(properties="spring.datasource.url=jdbc:h2:mem:admin_tests;DB_CLOSE_DELAY=-1")
 @AutoConfigureMockMvc
 @Transactional
@@ -30,8 +31,8 @@ class AdminIntegrationTest {
     static final String TEST_PASSWORD = "SyntheticAdminTest2026!";
     static final String HASH = new BCryptPasswordEncoder().encode(TEST_PASSWORD);
     @DynamicPropertySource static void credentials(DynamicPropertyRegistry properties) {
-        properties.add("main.admin.username", () -> "admin_test");
-        properties.add("main.admin.password-hash", () -> HASH);
+        properties.add("test.admin.username", () -> "admin_test");
+        properties.add("test.admin.password-hash", () -> HASH);
     }
     Map<String,Object> payload() {
         return new LinkedHashMap<>(Map.of("id",100,"cursoId",1,"titulo","Nueva actividad",

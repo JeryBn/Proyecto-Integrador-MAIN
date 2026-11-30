@@ -5,20 +5,52 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+@org.springframework.context.annotation.Import(pe.tecsup.main.AdminTestFixture.class)
 @SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:reminder_tests;DB_CLOSE_DELAY=-1",
- "main.admin.username=admin_reminder","main.admin.password=SyntheticReminder2026!","main.reminders.interval-ms=3600000"})
+ "test.admin.username=admin_reminder","test.admin.password=SyntheticReminder2026!","main.reminders.interval-ms=3600000"})
 @AutoConfigureMockMvc @Transactional
 class ReminderIntegrationTest {
  @Autowired ReminderService reminders;@Autowired NotificationService notices;@Autowired IdentityService users;
- @Autowired JdbcTemplate db;@Autowired Clock clock;@Autowired MockMvc mvc;
+ @Autowired JdbcTemplate db;@Autowired TestClock clock;@Autowired MockMvc mvc;
+ private static final Instant BASE=Instant.parse("2027-01-01T04:50:00Z");
+ private static final ZoneId LIMA=ZoneId.of("America/Lima");
+ static class TestClock extends Clock {
+  private volatile Instant now=BASE;
+  @Override public Instant instant(){return now;}
+  @Override public ZoneId getZone(){return LIMA;}
+  @Override public Clock withZone(ZoneId zone){return Clock.fixed(now,zone);}
+ }
+ @TestConfiguration static class ClockConfiguration {
+  @Bean @Primary TestClock reminderClock(){return new TestClock();}
+ }
  @BeforeEach void fixture(){
+  clock.now=BASE;
   db.update("INSERT INTO actividad VALUES(9001,1,'Actividad sintética','Descripción privada',?)",Timestamp.valueOf(LocalDateTime.now(clock).plusMinutes(30)));
+ }
+ @Test void exactWindowAndExpirationAreEvaluatedWithTheSameDeadline(){
+  var due=LocalDateTime.ofInstant(BASE.plusSeconds(900),LIMA);
+  db.update("UPDATE actividad SET fecha_limite=? WHERE id=9001",due);
+  reminders.settings("alumno",new ReminderService.Settings(true,15));
+  clock.now=BASE.minusSeconds(1);
+  reminders.dispatch();assertTrue(notices.list("alumno",0,100).isEmpty());
+  clock.now=BASE;
+  reminders.dispatch();reminders.dispatch();
+  assertEquals(due,db.queryForObject("SELECT reminder_due FROM notification WHERE activity_id=9001",LocalDateTime.class));
+  var notice=notices.list("alumno",0,100).getFirst();
+  clock.now=BASE.plusSeconds(899);assertTrue(notices.pushVisible("alumno",notice.id()));
+  clock.now=BASE.plusSeconds(900);assertFalse(notices.pushVisible("alumno",notice.id()));
+  assertThrows(DomainException.class,()->notices.read("alumno",notice.id()));
+  clock.now=BASE.plusSeconds(901);reminders.dispatch();assertTrue(notices.list("alumno",0,100).isEmpty());
+  assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM notification WHERE activity_id=9001",Integer.class));
  }
  void enable(){reminders.settings("alumno",new ReminderService.Settings(true,60));}
  @Test void defaultOffOptInDeduplicatesAndExposesOnlyDestination()throws Exception{

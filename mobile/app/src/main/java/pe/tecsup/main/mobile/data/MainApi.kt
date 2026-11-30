@@ -22,6 +22,7 @@ class SessionExpired : IOException("Tu sesión finalizó. Ingresa nuevamente.")
 class ActivityUnavailable : IOException("La actividad no existe o no está disponible para tu cuenta.")
 class InvalidCredentials : IOException("Usuario o contraseña incorrectos.")
 class ApiFailure(message: String) : IOException(message)
+class GradeConflict(message: String) : IOException(message)
 class ResourceUnavailable : IOException("El recurso ya no está disponible para tu cuenta.")
 
 private const val MAX_API_RESPONSE_BYTES = 1024 * 1024
@@ -190,8 +191,12 @@ class MainApi(val endpoint: String) {
 
     private fun mutate(path: String, body: JSONObject, method: String = "PUT"): JSONObject {
         val token = json("/api/csrf")
-        return JSONObject(checked(request(path, payload=body, method=method,
-            headers=mapOf(token.optString("headerName","X-CSRF-TOKEN") to token.getString("token")))))
+        val response=request(path, payload=body, method=method,
+            headers=mapOf(token.optString("headerName","X-CSRF-TOKEN") to token.getString("token")))
+        if(response.status==409 && path.startsWith("/api/v1/teaching/courses/") && path.endsWith("/grades"))
+            throw GradeConflict(runCatching{JSONObject(response.body).getJSONObject("error").getString("message")}
+                .getOrDefault("La nota cambió. Consulta la revisión actual."))
+        return JSONObject(checked(response))
     }
 
     fun preferences(): UserPreferences = parsePreferences(json("/api/v1/preferences"))
@@ -252,17 +257,25 @@ class MainApi(val endpoint: String) {
     }
     fun teachingGrades(course:Long):List<StudentGrades> = rows(JSONArray(checked(request("/api/v1/teaching/courses/$course/grades")))) { student ->
         StudentGrades(student.getLong("studentId"),student.getString("name"),rows(student.getJSONArray("grades")) {
-            Grade(it.getString("assessment"),it.get("score").toString().toBigDecimal().stripTrailingZeros().toPlainString(),it.get("maximum").toString().toBigDecimal().stripTrailingZeros().toPlainString(),it.getString("recordedAt"))
+            parseGrade(it)
         })
     }
-    fun saveGrade(course:Long,student:Long,assessment:String,score:String,maximum:String,expected:String) {
+    fun saveGrade(course:Long,student:Long,assessment:String,score:String,maximum:String,expected:Long) {
         mutate("/api/v1/teaching/courses/$course/grades",JSONObject().put("studentId",student).put("assessment",assessment)
-            .put("score",score.replace(',','.').toBigDecimal()).put("maximum",maximum.replace(',','.').toBigDecimal()).put("expectedRecordedAt",expected))
+            .put("score",score.replace(',','.').toBigDecimal()).put("maximum",maximum.replace(',','.').toBigDecimal())
+            .put("expectedVersion",expected).put("expectedRecordedAt","REQUIRES_REVISION"))
     }
     fun grades():List<CourseGrades> = rows(JSONArray(checked(request("/api/v1/grades")))) { course ->
         CourseGrades(course.getLong("courseId"),course.getString("course"),course.getString("teacher"),rows(course.getJSONArray("grades")) {
-            Grade(it.getString("assessment"),it.get("score").toString().toBigDecimal().stripTrailingZeros().toPlainString(),it.get("maximum").toString().toBigDecimal().stripTrailingZeros().toPlainString(),it.getString("recordedAt"))
+            parseGrade(it)
         })
+    }
+    private fun parseGrade(row:JSONObject):Grade {
+        val raw=row.opt("version")
+        val revision=when(raw){is Int->raw.toLong();is Long->raw;else->null}
+        return Grade(row.getString("assessment"),row.get("score").toString().toBigDecimal().stripTrailingZeros().toPlainString(),
+            row.get("maximum").toString().toBigDecimal().stripTrailingZeros().toPlainString(),row.getString("recordedAt"),
+            revision?.takeIf{it in 0..9007199254740991L})
     }
     fun saveContact(value: ContactUser) {
         mutate("/api/v1/contacts/"+URLEncoder.encode(value.username,"UTF-8")+"/preferences",

@@ -64,5 +64,5 @@ Login, perfil ADMIN y logout con CSRF verificados por HTTP a través de Vite 517
 - La clave demo de carlos.mendoza ya fue cambiada en la base local. No se restableció. Las cuentas creadas manualmente en una laptop no se incluyen al clonar Git.
 - Compose config validado. El motor Docker Desktop estaba apagado: sigue pendiente probar imágenes, primer arranque MySQL 8 y persistencia tras reinicio.
 - No hay cambios en mobile/. Se excluyen de la nueva instantánea los paquetes ZIP de entregables y la configuración privada; los ZIP locales se conservan.
-- Nuevos commits con identidad Pamela Meneses <pamela.meneses@tecsup.edu.pe>, sin coautor añadido. Se conserva la autoría de los commits anteriores.
+- Nuevos commits con identidad Pamela Meneses, sin coautor añadido. Se conserva la autoría de los commits anteriores.
 - Pendientes funcionales: unificación de publicaciones TASK/EXAM con actividad y agenda; correo automático sin configurar. Las comprobaciones de acceso no certifican todos los recorridos ni igualdad visual de cada píxel.

@@ -6,12 +6,14 @@ import {StudentSchoolReport} from './student-school-report.jsx';
 async function api(path, body) {
   return userApi.call('/api/v1/'+path,{method:body?'PUT':'GET',json:body});
 }
+const emptyGrade={studentId:'',assessment:'',score:'',maximum:'20',expectedVersion:-1};
+const hasVersion=grade=>Number.isSafeInteger(grade?.version)&&grade.version>=0;
 export function Academic({profile}) {
   const [agenda,setAgenda]=useState(null),[grades,setGrades]=useState([]),[error,setError]=useState('');
   const [course,setCourse]=useState(''),[roster,setRoster]=useState([]),[revision,setRevision]=useState(0);
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState('');
   const [rosterState,setRosterState]=useState('idle');
-  const [form,setForm]=useState({studentId:'',assessment:'',score:'',maximum:'20',expectedRecordedAt:'NEW'});
+  const [form,setForm]=useState(emptyGrade),[conflict,setConflict]=useState(null),[latest,setLatest]=useState(null);
   const teacher=profile?.rol==='Docente';
   useEffect(()=>{
     if(!profile)return;
@@ -21,7 +23,7 @@ export function Academic({profile}) {
     return ()=>{active=false;};
   },[profile,revision]);
   useEffect(()=>{
-    let active=true;setRoster([]);setForm({studentId:'',assessment:'',score:'',maximum:'20',expectedRecordedAt:'NEW'});
+    let active=true;setRoster([]);setForm(emptyGrade);setConflict(null);setLatest(null);
     if(teacher && course){setRosterState('loading');api(`teaching/courses/${course}/grades`).then(r=>{if(active){setRoster(r);setRosterState('ready');}}).catch(e=>{if(active){setError(e.message);setRosterState('error');}});}
     return ()=>{active=false;};
   },[course,teacher,revision]);
@@ -47,18 +49,26 @@ export function Academic({profile}) {
       <h2>Horario</h2>{!agenda.timetable.length?<p>No hay horarios registrados.</p>:<ul>{agenda.timetable.map(t=><li key={t.id}>{['','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo'][t.dayOfWeek]} {t.startsAt}–{t.endsAt} · {t.course} · {t.classroom}</li>)}</ul>}
       {teacher && course && <section><h2>Notas del curso seleccionado</h2>
         {roster.map(s=><article key={s.studentId} className="activity-card"><div><h3>{s.name}</h3>{list(s.grades)}
-          <button disabled={busy} onClick={()=>setForm({studentId:String(s.studentId),assessment:'',score:'',maximum:'20',expectedRecordedAt:'NEW'})}>Nueva nota para {s.name}</button>
-          {s.grades.map(g=><button disabled={busy} key={g.id} onClick={()=>setForm({studentId:String(s.studentId),assessment:g.assessment,score:String(g.score),maximum:String(g.maximum),expectedRecordedAt:g.recordedAt})}>Editar {g.assessment} de {s.name}</button>)}
+          <button disabled={busy} onClick={()=>{setConflict(null);setLatest(null);setForm({...emptyGrade,studentId:String(s.studentId)});}}>Nueva nota para {s.name}</button>
+          {s.grades.map(g=><button disabled={busy||!hasVersion(g)} key={g.id} onClick={()=>{setConflict(null);setLatest(null);setForm({studentId:String(s.studentId),assessment:g.assessment,score:String(g.score),maximum:String(g.maximum),expectedVersion:g.version});}}>Editar {g.assessment} de {s.name}</button>)}
         </div></article>)}
         {!roster.length && <p>No hay estudiantes cargados. Actualiza para volver a consultar.</p>}
-        {form.studentId && <form onSubmit={async e=>{e.preventDefault();setBusy(true);setError('');setNotice('');
-          try {await api(`teaching/courses/${course}/grades`,{...form,studentId:Number(form.studentId),score:Number(form.score),maximum:Number(form.maximum)});setNotice('Nota guardada. El estudiante puede verla en la app y en la web.');setRevision(v=>v+1);}
-          catch(e){setError(e.message);}finally{setBusy(false);}
+        {form.studentId && <form onSubmit={async e=>{e.preventDefault();if(conflict)return;setBusy(true);setError('');setNotice('');
+          try {await api(`teaching/courses/${course}/grades`,{...form,studentId:Number(form.studentId),score:Number(form.score),maximum:Number(form.maximum),expectedRecordedAt:'REQUIRES_REVISION'});setNotice('Nota guardada. El estudiante puede verla en la app y en la web.');setRevision(v=>v+1);}
+          catch(e){if(e.status===409){setConflict(e.message);setLatest(null);}else setError(e.message);}finally{setBusy(false);}
         }}><fieldset disabled={busy}><legend>Evaluación de {roster.find(s=>String(s.studentId)===form.studentId)?.name}</legend>
-          <label>Evaluación<input required maxLength="120" readOnly={form.expectedRecordedAt!=='NEW'} value={form.assessment} onChange={e=>setForm({...form,assessment:e.target.value})}/></label>
+          <label>Evaluación<input required maxLength="120" readOnly={form.expectedVersion!==-1||!!conflict} value={form.assessment} onChange={e=>setForm({...form,assessment:e.target.value})}/></label>
           <label>Nota<input required type="number" min="0" max={form.maximum} step="0.01" value={form.score} onChange={e=>setForm({...form,score:e.target.value})}/></label>
           <label>Escala máxima<input required type="number" min="0.01" max="1000" step="0.01" value={form.maximum} onChange={e=>setForm({...form,maximum:e.target.value})}/></label>
-          <p>No se calcula un promedio oficial. Si otra persona cambia la nota, actualiza el curso antes de reintentar.</p><button type="submit">{busy?'Guardando…':'Guardar nota'}</button>
+          {conflict&&<div role="alert"><p>{conflict}</p><button type="button" onClick={async()=>{setBusy(true);setError('');try{
+            const current=await api(`teaching/courses/${course}/grades`);setRoster(current);
+            const row=current.find(s=>String(s.studentId)===form.studentId)?.grades.find(g=>g.assessment===form.assessment);
+            setLatest(hasVersion(row)?row:null);
+            if(!hasVersion(row))setError('No hay una revisión disponible para esta evaluación.');
+          }catch(e){setError(e.message);}finally{setBusy(false);}}}>Consultar nota actual</button>
+          {latest&&<><p>Nota actual: {latest.score} / {latest.maximum}. Tu borrador se conserva.</p>
+            <button type="button" onClick={()=>{setForm({...form,expectedVersion:latest.version});setConflict(null);setLatest(null);}}>Usar revisión actual</button></>}</div>}
+          <p>No se calcula un promedio oficial. Si otra persona cambia la nota, actualiza el curso antes de reintentar.</p><button type="submit" disabled={!!conflict}>{busy?'Guardando…':'Guardar nota'}</button>
         </fieldset></form>}
       </section>}
     </>}

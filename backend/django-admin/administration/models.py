@@ -13,6 +13,8 @@ class Course(models.Model):
     nombre = models.CharField(max_length=100)
     docente = models.ForeignKey(Teacher, on_delete=models.DO_NOTHING, db_column='docente_id')
     admin_version = models.IntegerField(default=0)
+    archived = models.BooleanField(default=False)
+    history_verified_empty = models.BooleanField(default=False)
     class Meta:
         managed = False
         db_table = 'curso'

@@ -3,7 +3,7 @@ package pe.tecsup.main.community;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Clock;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -36,6 +36,7 @@ public class TeachingSchoolService {
  @Transactional public Map<String,Object> save(String actor,String assignment,Input input) {
   var scope=scope(actor,assignment);
   db.queryForObject("SELECT id FROM school_year WHERE id=? FOR UPDATE",Integer.class,scope.yearId());
+  db.queryForObject("SELECT id FROM curso WHERE id=? FOR UPDATE",Long.class,scope.courseId());
   var sheet=sheet(actor,assignment,input.periodId());
   var period=sheet.periods().stream().filter(p->p.id().equals(input.periodId())).findFirst().orElseThrow(()->DomainException.invalid("Selecciona el periodo."));
   var student=sheet.students().stream().filter(s->s.enrollmentId().equals(input.enrollmentId())).findFirst().orElseThrow(DomainException::denied);
@@ -49,14 +50,18 @@ public class TeachingSchoolService {
   var previous=sheet.marks().stream().filter(m->m.enrollmentId().equals(student.enrollmentId())&&m.assessment().equals(assessment)).findFirst();
   int version=previous.isPresent()?previous.get().version():-1;
   if(input.expectedVersion()==null||input.expectedVersion()!=version)throw new DomainException(org.springframework.http.HttpStatus.CONFLICT,"CONFLICT","La evaluación ya existe o cambió. Actualiza y usa Editar.");
-  String id=previous.isPresent()?previous.get().id():UUID.randomUUID().toString();var now=Timestamp.valueOf(LocalDateTime.now(clock));
-  if(previous.isPresent())db.update("UPDATE school_mark SET score=?,achievement=?,competency=?,recorded_by=?,recorded_at=?,version=version+1 WHERE id=?",score,achievement,competency,actor,now,id);
-  else db.update("INSERT INTO school_mark(id,enrollment_id,assignment_id,period_id,assessment,score,achievement,recorded_by,recorded_at,version,competency) VALUES(?,?,?,?,?,?,?,?,?,0,?)",id,student.enrollmentId(),assignment,period.id(),assessment,score,achievement,actor,now,competency);
+  String id=previous.isPresent()?previous.get().id():UUID.randomUUID().toString();
+  Instant instant=clock.instant();
+  var now=Timestamp.from(instant);
+  if(previous.isPresent()){
+   if(db.update("UPDATE school_mark SET score=?,achievement=?,competency=?,recorded_by=?,recorded_at=?,version=version+1 WHERE id=? AND version=? AND version<2147483647",score,achievement,competency,actor,now,id,version)!=1)throw GradeService.conflict();
+  }else db.update("INSERT INTO school_mark(id,enrollment_id,assignment_id,period_id,assessment,score,achievement,recorded_by,recorded_at,version,competency) VALUES(?,?,?,?,?,?,?,?,?,0,?)",id,student.enrollmentId(),assignment,period.id(),assessment,score,achievement,actor,now,competency);
   if(score!=null) {
-   if(db.queryForObject("SELECT COUNT(*) FROM course_grade WHERE id=?",Long.class,id)>0)db.update("UPDATE course_grade SET score=?,maximum=?,recorded_by=?,recorded_at=? WHERE id=?",score,scope.maximum(),actor,now,id);
-   else db.update("INSERT INTO course_grade VALUES(?,?,?,?,?,?,?,?)",id,scope.courseId(),student.studentId(),scope.yearId()+"/"+period.position()+" - "+assessment,score,scope.maximum(),actor,now);
+   var versions=db.queryForList("SELECT version FROM course_grade WHERE id=? FOR UPDATE",Long.class,id);
+   if(versions.isEmpty())db.update("INSERT INTO course_grade(id,course_id,student_id,assessment,score,maximum,recorded_by,recorded_at,version) VALUES(?,?,?,?,?,?,?,?,0)",id,scope.courseId(),student.studentId(),scope.yearId()+"/"+period.position()+" - "+assessment,score,scope.maximum(),actor,now);
+   else if(db.update("UPDATE course_grade SET score=?,maximum=?,recorded_by=?,recorded_at=?,version=version+1 WHERE id=? AND version=? AND version<?",score,scope.maximum(),actor,now,id,versions.getFirst(),GradeService.MAX_VERSION)!=1)throw GradeService.conflict();
   }
-  audit.record(actor,previous.isPresent()?"SCHOOL_MARK_UPDATED":"SCHOOL_MARK_CREATED",id);
+  audit.recordAt(actor,previous.isPresent()?"SCHOOL_MARK_UPDATED":"SCHOOL_MARK_CREATED",id,instant);
   return Map.of("id",id,"version",version+1);
  }
 }

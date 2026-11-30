@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './estilos/admin.css';
 import {Brand,Icon,RoleStrip,accountInitials} from '../diseno/ui.jsx';
-import {StitchAccess} from '../diseno/access.jsx';
+import {StitchAccess, UnifiedAccess} from '../diseno/access.jsx';
+import {ACCESS_PAGE, prepareUnifiedAccess} from '../diseno/unified-access-client.mjs';
 import {AdminDashboard} from '../diseno/admin-dashboard.jsx';
 import {AuditView} from '../diseno/audit-view.jsx';
 import '../diseno/modernism.css';
@@ -14,6 +15,7 @@ import { CommunityAdmin } from './cuentas/community-admin.jsx';
 import { AcademicAdmin } from './gestion-academica/academic-admin.jsx';
 import { ReviewerPortal } from './revision/reviewer-portal.jsx';
 import { SchoolAdmin } from './gestion-escolar/school-admin.jsx';
+import { AdminAssistant } from './assistant.jsx';
 
 /* ---------- Acceso a la API ---------- */
 let csrf = null;
@@ -30,7 +32,7 @@ class ApiError extends Error {
     this.fields = fields || {};
   }
 }
-async function api(path, { method = 'GET', json, form } = {}) {
+async function api(path, { method = 'GET', json, form, expectedStatus } = {}) {
   const headers = { Accept: 'application/json' };
   let body;
   if (method !== 'GET') {
@@ -64,7 +66,13 @@ async function api(path, { method = 'GET', json, form } = {}) {
       e.fields || data?.fields,
     );
   }
+  if (expectedStatus !== undefined && (r.status !== expectedStatus || !data)) {
+    throw new ApiError(r.status, 'UNCONFIRMED_RESULT', 'No se pudo confirmar el alta. Busca la cuenta antes de volver a registrarla.');
+  }
   return data;
+}
+function returnToAccess() {
+  prepareUnifiedAccess().then(() => location.replace(ACCESS_PAGE)).catch(() => {});
 }
 const sessionLost = (x) => x.status === 401 || x.status === 403;
 const fmtFecha = (s) => (s ? String(s).replace('T', ' ').slice(0, 16) : '');
@@ -432,13 +440,24 @@ function App() {
   const [user, setUser] = useState('');
   const [notice, setNotice] = useState('');
   const [view, setView] = useState({ name: 'dashboard' });
+  const [assistantUser, setAssistantUser] = useState('');
+  useEffect(()=>{
+    let active=true;
+    setAssistantUser('');
+    if(auth==='in'&&user?.rol==='ADMIN'&&!user.mustChangePassword){
+      api('/v1/assistant').then(status=>{
+        if(active&&status?.enabled)setAssistantUser(user.usuario);
+      }).catch(()=>{});
+    }
+    return ()=>{active=false;};
+  },[auth,user]);
   const [reload, setReload] = useState(0);
 
   const expire = useCallback(() => {
     setAuth('out');
     setView({ name: 'list' });
     setNotice('Tu sesión expiró. Ingresa de nuevo.');
-    loadCsrf().catch(() => {});
+    returnToAccess();
   }, []);
 
   useEffect(() => {
@@ -477,11 +496,7 @@ function App() {
     setAuth('out');
     setView({ name: 'list' });
     setNotice('Sesión cerrada.');
-    try {
-      await loadCsrf();
-    } catch {
-      /* se reintenta al ingresar */
-    }
+    returnToAccess();
   }
 
   function confirmarIngreso(usuario) {
@@ -559,15 +574,19 @@ function App() {
         </button></div></details>
       </header>
       <div className="admin-workspace">
-        <div className="admin-topbar"><RoleStrip role="ADMIN"/><div className="admin-topbar-account"><span className="assistant-trigger admin-assistant-label" title="Asistente no habilitado en Administración"><Icon name="spark"/><span>Asistente COLEGIA</span></span><span className="admin-notice-indicator" aria-label="Notificaciones"><Icon name="bell"/></span><span className="modern-avatar">{accountInitials(user.nombre||user.usuario)}</span></div></div>
+        <div className="admin-topbar"><RoleStrip role="ADMIN"/><div className="admin-topbar-account">
+          {assistantUser===user.usuario&&<button type="button" className="assistant-trigger admin-assistant-label" aria-label="Asistente COLEGIA" title="Asistente COLEGIA" aria-pressed={view.name==='assistant'} onClick={()=>setView({name:'assistant'})}><Icon name="spark"/><span>Asistente COLEGIA</span></button>}
+          <span className="admin-notice-indicator" aria-label="Notificaciones"><Icon name="bell"/></span><span className="modern-avatar">{accountInitials(user.nombre||user.usuario)}</span></div></div>
         <main id="admin-content" tabIndex={-1}>
           {view.name === 'dashboard' && <AdminDashboard api={api} onExpire={expire} onNavigate={(name, focus)=>setView({name, focus})}/>}
+          {view.name === 'assistant' && assistantUser===user.usuario && <AdminAssistant onBack={()=>setView({name:'dashboard'})} onExpire={expire}/>}
           {['school','enrollments'].includes(view.name) && <SchoolAdmin api={api} onExpire={expire} initialTab={view.name==='enrollments'?'Aulas y matrículas':'Resumen'} />}
           {view.name === 'audit' && <AuditView api={api} onExpire={expire}/>}
           {view.name === 'academic' && <AcademicAdmin api={api} onExpire={expire} />}
           {notice && view.name !== 'detail' && <p role="status">{notice}</p>}
           {view.name === 'community' && (
-            <CommunityAdmin api={api} onExpire={expire} currentUser={user.usuario} focusCreate={view.focus === 'create-account'} />
+            <CommunityAdmin api={api} onExpire={expire} currentUser={user.usuario}
+              focusCreate={view.focus === 'create-account'} focusUser={view.focus?.username} />
           )}
           {view.name === 'list' && (
             <Lista
@@ -597,4 +616,6 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')).render(<App />);
+createRoot(document.getElementById('root')).render(
+  location.pathname === ACCESS_PAGE ? <UnifiedAccess /> : <App />,
+);

@@ -4,10 +4,15 @@ import java.sql.Timestamp;
 import java.time.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Value;
 @Service
 public class NotificationService {
  private final JdbcTemplate db;private final IdentityService users;private final Clock clock;
- public NotificationService(JdbcTemplate db,IdentityService users,Clock clock){this.db=db;this.users=users;this.clock=clock;}
+ private final boolean wallTimeDatabase;
+ public NotificationService(JdbcTemplate db,IdentityService users,Clock clock,@Value("${spring.datasource.url:}") String jdbcUrl){
+  this.db=db;this.users=users;this.clock=clock;this.wallTimeDatabase=jdbcUrl.startsWith("jdbc:h2:");
+ }
+ private Object reminderNow(){return ReminderService.deadlineParameter(clock.instant(),wallTimeDatabase);}
  public record Notice(String id,String kind,String conversationId,String createdAt,boolean read,Long activityId){}
  public void enqueue(String recipient,String sender,String conversation,String message,String kind,String event){
   if(recipient.equals(sender)||!users.account(recipient).enabled()||!users.preferences(recipient).notifications()||users.blocked(recipient,sender))return;
@@ -35,14 +40,14 @@ public class NotificationService {
  public List<Notice> list(String actor,int offset,int limit){
   users.active(actor);IdentityService.page(offset,limit);if(!users.preferences(actor).notifications())return List.of();
   return db.query("SELECT n.id,n.kind,n.conversation_id,n.created_at,n.read_at,n.activity_id "+VISIBLE+" ORDER BY n.created_at DESC,n.id DESC LIMIT ? OFFSET ?",
-   (r,n)->new Notice(r.getString(1),r.getString(2),r.getString(3),r.getTimestamp(4).toString(),r.getTimestamp(5)!=null,r.getObject(6,Long.class)),actor,Timestamp.valueOf(LocalDateTime.now(clock)),limit,offset);
+   (r,n)->new Notice(r.getString(1),r.getString(2),r.getString(3),r.getTimestamp(4).toString(),r.getTimestamp(5)!=null,r.getObject(6,Long.class)),actor,reminderNow(),limit,offset);
  }
  public void read(String actor,String id){
   users.active(actor);
-  if(db.queryForObject("SELECT COUNT(*) "+VISIBLE+" AND n.id=?",Long.class,actor,Timestamp.valueOf(LocalDateTime.now(clock)),id)==0)throw DomainException.missing();
+  if(db.queryForObject("SELECT COUNT(*) "+VISIBLE+" AND n.id=?",Long.class,actor,reminderNow(),id)==0)throw DomainException.missing();
   db.update("UPDATE notification SET read_at=COALESCE(read_at,?) WHERE recipient=? AND id=?",Timestamp.valueOf(LocalDateTime.now(clock)),actor,id);
  }
  public boolean pushVisible(String actor,String id){
-  users.active(actor);return users.preferences(actor).notifications()&&db.queryForObject("SELECT COUNT(*) "+VISIBLE+" AND n.id=? AND n.read_at IS NULL",Long.class,actor,Timestamp.valueOf(LocalDateTime.now(clock)),id)>0;
+  users.active(actor);return users.preferences(actor).notifications()&&db.queryForObject("SELECT COUNT(*) "+VISIBLE+" AND n.id=? AND n.read_at IS NULL",Long.class,actor,reminderNow(),id)>0;
  }
 }

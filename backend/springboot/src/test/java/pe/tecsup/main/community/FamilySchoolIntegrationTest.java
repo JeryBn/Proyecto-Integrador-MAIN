@@ -1,7 +1,11 @@
 package pe.tecsup.main.community;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.UUID;
 import java.io.ByteArrayInputStream;
 import org.apache.pdfbox.Loader;
@@ -18,11 +22,13 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:family_school;DB_CLOSE_DELAY=-1","main.admin.username=admin_family","main.admin.password=SyntheticFamily2026!","main.demo.enabled=true"})
+@org.springframework.context.annotation.Import(pe.tecsup.main.AdminTestFixture.class)
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:family_school;DB_CLOSE_DELAY=-1","test.admin.username=admin_family","test.admin.password=SyntheticFamily2026!","main.demo.enabled=true"})
 @AutoConfigureMockMvc @Transactional
 class FamilySchoolIntegrationTest {
  @Autowired JdbcTemplate db;@Autowired IdentityService users;@Autowired FamilySchoolService family;
  @Autowired TeachingSchoolService teaching;@Autowired SchoolPublicationService publications;
+ @Autowired AdministrativeAudit audit;
  @Autowired SchoolReportPdf pdf;@Autowired GradeService grades;@Autowired MockMvc mvc;
  @BeforeEach void setup() {
   users.create("admin_family",new IdentityService.NewAccount("family_one","Apoderado sintético","FAMILIAR","SyntheticFamily2026!",null,null));
@@ -54,13 +60,28 @@ class FamilySchoolIntegrationTest {
   assertEquals("14.00",family.report("family_one",1,2050,"period-one",1L).marks().getFirst().score().toPlainString());
   assertEquals("14.00",db.queryForObject("SELECT score FROM course_grade WHERE id=?",BigDecimal.class,created.get("id")).toPlainString());
   assertThrows(DomainException.class,()->teaching.save("teacher_one","assignment-one",mark("enrollment-one","period-one","Práctica 1","9",null,0)));
-  assertThrows(DomainException.class,()->grades.save("teacher_one",1,new GradeService.Input(1,"2050/1 - Práctica 1",BigDecimal.ONE,new BigDecimal("20"))));
+  assertThrows(DomainException.class,()->grades.save("teacher_one",1,new GradeService.Input(1,"2050/1 - Práctica 1",BigDecimal.ONE,new BigDecimal("20"),1L)));
  }
  @Test void literalMarksNeverBecomeNumericalGrades() {
   teaching.save("teacher_two","assignment-two",mark("enrollment-two","period-one","Lectura",null,"B",-1));
   var report=family.report("family_two",2,2050,"period-one",null);
   assertEquals("B",report.marks().getFirst().achievement());assertNull(report.marks().getFirst().score());
   assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM course_grade WHERE student_id=2",Integer.class));
+ }
+ @Test void correctedMarkUsesOneInstantForFamilyProjectionAndAudit() {
+  var createdAt=Instant.parse("2027-02-01T04:59:59Z");
+  var changedAt=Instant.parse("2027-02-01T05:00:00Z");
+  var creator=new TeachingSchoolService(db,users,audit,Clock.fixed(createdAt,ZoneOffset.UTC));
+  String id=(String)creator.save("teacher_one","assignment-one",mark("enrollment-one","period-one","Cambio de mes","12",null,-1)).get("id");
+  assertEquals("2027-01-31 23:59:59.0",family.report("family_one",1,2050,"period-one",null).marks().getFirst().recordedAt());
+  var editor=new TeachingSchoolService(db,users,audit,Clock.fixed(changedAt,ZoneOffset.UTC));
+  assertEquals(id,editor.save("teacher_one","assignment-one",mark("enrollment-one","period-one","Cambio de mes","16",null,0)).get("id"));
+  assertEquals("2027-02-01 00:00:00.0",family.report("family_one",1,2050,"period-one",null).marks().getFirst().recordedAt());
+  assertEquals(changedAt,db.queryForObject("SELECT recorded_at FROM school_mark WHERE id=?",Timestamp.class,id).toInstant());
+  assertEquals(changedAt,db.queryForObject("SELECT recorded_at FROM course_grade WHERE id=?",Timestamp.class,id).toInstant());
+  assertEquals(1L,db.queryForObject("SELECT version FROM course_grade WHERE id=?",Long.class,id));
+  assertEquals(createdAt,db.queryForObject("SELECT occurred_at FROM administrative_audit WHERE subject=? AND action='SCHOOL_MARK_CREATED'",Timestamp.class,id).toInstant());
+  assertEquals(changedAt,db.queryForObject("SELECT occurred_at FROM administrative_audit WHERE subject=? AND action='SCHOOL_MARK_UPDATED'",Timestamp.class,id).toInstant());
  }
  @Test void verifiedLinksAreRequiredForEveryReadAndRevocationIsImmediate() {
   assertThrows(DomainException.class,()->family.catalog("family_one",2));

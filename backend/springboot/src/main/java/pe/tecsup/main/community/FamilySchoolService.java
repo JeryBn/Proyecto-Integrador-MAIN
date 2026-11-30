@@ -65,7 +65,7 @@ public class FamilySchoolService {
     (r,n)->new Course(r.getLong(1),r.getString(2)),year.classroomId());
   if(courseId!=null && courses.stream().noneMatch(c->c.id()==courseId)) throw DomainException.invalid("Selecciona un curso del aula del estudiante.");
   var marks=db.query("SELECT m.id,c.id,c.nombre,m.competency,m.assessment,m.score,r.maximum,m.achievement,m.recorded_at FROM school_mark m JOIN school_enrollment e ON e.id=m.enrollment_id JOIN school_classroom r ON r.id=e.classroom_id JOIN school_course a ON a.id=m.assignment_id JOIN curso c ON c.id=a.course_id WHERE e.student_id=? AND e.year_id=? AND m.period_id=? AND a.classroom_id=e.classroom_id ORDER BY c.nombre,m.competency,m.recorded_at,m.id",
-    (r,n)->new Mark(r.getString(1),r.getLong(2),r.getString(3),r.getString(4),r.getString(5),r.getBigDecimal(6),r.getBigDecimal(7),r.getString(8),r.getTimestamp(9).toString()),student,yearId,periodId)
+    (r,n)->new Mark(r.getString(1),r.getLong(2),r.getString(3),r.getString(4),r.getString(5),r.getBigDecimal(6),r.getBigDecimal(7),r.getString(8),GradeService.formatRecordedAt(r.getTimestamp(9))),student,yearId,periodId)
     .stream().filter(m->courseId==null || m.courseId()==courseId).toList();
   return new Report(catalog.student(),year,period,courses,marks);
  }

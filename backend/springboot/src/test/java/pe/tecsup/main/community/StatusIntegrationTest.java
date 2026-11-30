@@ -13,7 +13,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
-@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:statuses_test;DB_CLOSE_DELAY=-1","main.admin.username=status_admin","main.admin.password=SyntheticStatus2026!"})
+@org.springframework.context.annotation.Import(pe.tecsup.main.AdminTestFixture.class)
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:statuses_test;DB_CLOSE_DELAY=-1","test.admin.username=status_admin","test.admin.password=SyntheticStatus2026!"})
 @AutoConfigureMockMvc @Transactional class StatusIntegrationTest {
  @Autowired StatusService statuses;@Autowired StatusMedia media;@Autowired IdentityService users;@Autowired JdbcTemplate db;@Autowired MockMvc mvc;@Autowired Clock clock;
  @BeforeEach void setup(){users.approveContact("status_admin","alumno","otro");users.create("status_admin",new IdentityService.NewAccount("family_status","Familia","FAMILIAR","SyntheticFamily2026!",null,null));}

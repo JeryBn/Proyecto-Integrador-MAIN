@@ -28,7 +28,7 @@ def verify():
     detail=request(u,user,'/api/actividades/'+str(pending[0]['id']))
     assert all(detail.get(k) for k in ['titulo','descripcion','curso','docente','fechaLimite'])
     token=request(a,admin,'/api/admin/csrf')
-    request(a,admin,'/api/admin/login',{'username':os.getenv('ADMIN_USERNAME','admin'),'password':os.environ['ADMIN_PASSWORD']}, {token['headerName']:token['token']})
+    request(a,admin,'/api/admin/login',{'username':os.getenv('ADMIN_USERNAME','admin'),'password':os.environ['MAIN_TEST_ADMIN_PASSWORD']}, {token['headerName']:token['token']})
     profile=request(a,admin,'/api/admin/perfil');assert profile
     assert request(a,admin,'/api/admin/health')['status']=='UP'
     print('VERIFIED: frontends HTTP, sesiones/CSRF de usuario y admin, HU06/HU07 con actividad anterior.')

@@ -1,24 +1,70 @@
 package pe.tecsup.main;
 
-import org.junit.jupiter.api.Test;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
-import static org.junit.jupiter.api.Assertions.*;
+import java.util.Map;
 
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.DefaultApplicationArguments;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.annotation.Transactional;
+
+import pe.tecsup.main.community.IdentityBootstrap;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@SpringBootTest(properties = {
+        "spring.datasource.url=jdbc:h2:mem:admin_credentials_boundary;DB_CLOSE_DELAY=-1",
+        "main.demo.enabled=false",
+        "main.admin.username=obsolete_admin",
+        "main.admin.password=SyntheticOldBootstrap2026!",
+        "main.admin.password-hash=invalid-old-hash"
+})
+@Transactional
 class AdminCredentialsTest {
-    final SecurityConfig config = new SecurityConfig();
-    final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
-    @Test void administratorDisabledUnlessConfigured() {
-        assertFalse(config.users(encoder,"admin","","").userExists("admin"));
+    @Autowired JdbcTemplate db;
+    @Autowired IdentityBootstrap bootstrap;
+    @Autowired PasswordEncoder encoder;
+
+    @Test
+    void administratorIsAbsentEvenWithLegacyCredentialsConfigured() {
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM main_user WHERE role='ADMIN'", Integer.class));
     }
-    @Test void environmentPasswordIsStoredAsBcrypt() {
-        var users=config.users(encoder,"admin_test","","SyntheticTestPassword2026!");
-        var admin=users.loadUserByUsername("admin_test");
-        assertTrue(encoder.matches("SyntheticTestPassword2026!",admin.getPassword()));
-        assertTrue(admin.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN")));
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void rerunningIdentityBootstrapPreservesExistingAdminCredentialsAndState(boolean enabled) {
+        var hash = encoder.encode("SyntheticExistingAdmin2026!");
+        db.update("""
+                INSERT INTO main_user(username,display_name,role,password_hash,enabled,archived,password_change_required)
+                VALUES('obsolete_admin','Existing operator','ADMIN',?,?,?,TRUE)
+                """, hash, enabled, !enabled);
+        var before = storedIdentity();
+        bootstrap.run(new DefaultApplicationArguments());
+        assertEquals(before, storedIdentity());
+        assertTrue(encoder.matches("SyntheticExistingAdmin2026!", (String) storedIdentity().get("password_hash")));
     }
-    @Test void rejectsDemoNameCollisionAndWeakPassword() {
-        assertThrows(IllegalArgumentException.class, () -> config.users(encoder,"alumno","","SyntheticTestPassword2026!"));
-        assertThrows(IllegalArgumentException.class, () -> config.users(encoder,"admin","","short"));
-        assertThrows(IllegalArgumentException.class, () -> config.users(encoder,"admin","not-bcrypt",""));
+
+    @Test
+    void rerunningIdentityBootstrapDoesNotPromoteExistingSchoolAccount() {
+        db.update("""
+                INSERT INTO main_user(username,display_name,role,password_hash,enabled)
+                VALUES('obsolete_admin','School account','FAMILIAR',?,TRUE)
+                """, encoder.encode("SyntheticSchoolAccount2026!"));
+        var before = storedIdentity();
+        bootstrap.run(new DefaultApplicationArguments());
+        assertEquals(before, storedIdentity());
+        assertEquals("FAMILIAR", storedIdentity().get("role"));
+    }
+
+    private Map<String, Object> storedIdentity() {
+        return db.queryForMap("""
+                SELECT role,display_name,password_hash,enabled,archived,password_change_required
+                FROM main_user WHERE username='obsolete_admin'
+                """);
     }
 }

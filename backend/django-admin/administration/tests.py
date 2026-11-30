@@ -30,13 +30,13 @@ class AdministrationTests(TransactionTestCase):
             cursor.execute('CREATE TABLE alumno(id BIGINT PRIMARY KEY, usuario VARCHAR(60) UNIQUE NOT NULL, nombre VARCHAR(100) NOT NULL)')
             cursor.execute('CREATE TABLE matricula(alumno_id BIGINT NOT NULL REFERENCES alumno(id), curso_id BIGINT NOT NULL REFERENCES curso(id), PRIMARY KEY(alumno_id,curso_id))')
             cursor.execute('CREATE TABLE timetable(id VARCHAR(36) PRIMARY KEY, curso_id BIGINT NOT NULL REFERENCES curso(id),day_of_week INTEGER,starts_at TIME,ends_at TIME,classroom VARCHAR(100))')
-            cursor.execute('CREATE TABLE course_grade(id VARCHAR(36) PRIMARY KEY,course_id BIGINT,student_id BIGINT,assessment VARCHAR(120),score DECIMAL(8,2),maximum DECIMAL(8,2),recorded_by VARCHAR(100),recorded_at TIMESTAMP,UNIQUE(course_id,student_id,assessment))')
+            cursor.execute('CREATE TABLE course_grade(id VARCHAR(36) PRIMARY KEY,course_id BIGINT,student_id BIGINT,assessment VARCHAR(120),score DECIMAL(8,2),maximum DECIMAL(8,2),recorded_by VARCHAR(100),recorded_at TIMESTAMP,version BIGINT NOT NULL DEFAULT 0 CHECK(version BETWEEN 0 AND 9007199254740991),UNIQUE(course_id,student_id,assessment))')
             cursor.execute('CREATE TABLE guardian_link(guardian VARCHAR(60), alumno_id BIGINT, verified_by VARCHAR(60), verified_at TIMESTAMP, PRIMARY KEY(guardian,alumno_id))')
             cursor.execute('CREATE TABLE contact_link(user_a VARCHAR(60), user_b VARCHAR(60), approved_by VARCHAR(60), PRIMARY KEY(user_a,user_b))')
             cursor.execute('CREATE TABLE contact_report(id VARCHAR(36), reporter VARCHAR(60), subject VARCHAR(60), reason VARCHAR(1000), created_at TIMESTAMP)')
             cursor.execute('CREATE TABLE contact_preference(owner VARCHAR(60),subject VARCHAR(60),muted BOOLEAN,blocked BOOLEAN,PRIMARY KEY(owner,subject))')
             migrations=Path(__file__).resolve().parents[2]/'springboot/src/main/resources/db/migration'
-            for prefix in ('V3__','V5__','V7__','V9__','V11__','V14__','V15__','V16__','V18__','V19__','V21__','V25__'):
+            for prefix in ('V3__','V5__','V7__','V9__','V11__','V14__','V15__','V16__','V18__','V19__','V21__','V22__','V25__'):
                 source=next(migrations.glob(prefix+'*.sql')).read_text(encoding='utf-8')
                 for sql in source.split(';'):
                     if sql.strip():
@@ -48,7 +48,7 @@ class AdministrationTests(TransactionTestCase):
             cursor.execute('DROP TABLE account_access_token')
             cursor.execute('DROP TABLE account_contact')
             cursor.execute('UPDATE school_year SET active_period_id=NULL')
-            for table in ('school_recovery','school_attendance','school_mark','school_course','school_enrollment','school_classroom','school_period','school_year'):
+            for table in ('school_publication_read','school_publication','school_recovery','school_attendance','school_mark','school_course','school_enrollment','school_classroom','school_period','school_year'):
                 cursor.execute('DROP TABLE '+table)
             for table in cls.moderation_tables:
                 cursor.execute('DROP TABLE '+table)
@@ -65,7 +65,7 @@ class AdministrationTests(TransactionTestCase):
             cursor.execute('DELETE FROM account_access_token')
             cursor.execute('DELETE FROM account_contact')
             cursor.execute('UPDATE school_year SET active_period_id=NULL')
-            for table in ('school_recovery','school_attendance','school_mark','school_course','school_enrollment','school_classroom','school_period','school_year'):
+            for table in ('school_publication_read','school_publication','school_recovery','school_attendance','school_mark','school_course','school_enrollment','school_classroom','school_period','school_year'):
                 cursor.execute('DELETE FROM '+table)
             for table in self.moderation_tables:
                 cursor.execute('DELETE FROM '+table)
@@ -123,6 +123,67 @@ class AdministrationTests(TransactionTestCase):
     def school_overview(self):
         return self.client.get('/api/admin/school/overview',dict(classroomId=self.room,periodId=self.period)).json()
 
+    def test_school_classrooms_use_real_grades_and_safe_empty_edits(self):
+        self.school_fixture()
+        config = dict(yearId=2026, level='SECUNDARIA', section='a', gradingMode='NUMERIC',
+                      maximum=20, passingScore=11, passingAchievement='A')
+        for grade in range(1, 6):
+            self.assertEqual(self.school_post('classrooms', dict(config, grade=grade)).status_code, 201)
+        self.assertEqual(self.school_post('classrooms', dict(config, grade=6)).status_code, 400)
+        self.assertEqual(self.school_post('classrooms', dict(config, grade=5)).status_code, 409)
+        def put(room, **changes):
+            return self.client.put('/api/admin/school/classrooms/'+room['id'],
+                json.dumps(dict(config, grade=room['grade'], expectedRevision=room['revision'], **changes)),
+                content_type='application/json', HTTP_X_CSRFTOKEN=self.token())
+        catalog = self.client.get('/api/admin/school/catalog').json()['classrooms']
+        empty = next(room for room in catalog if room['level']=='SECUNDARIA' and room['grade']==5)
+        occupied = next(room for room in catalog if room['id']==self.room)
+        self.assertEqual(put(empty).status_code, 200)
+        self.assertEqual(put(occupied).json()['error']['code'], 'CLASSROOM_IN_USE')
+        fresh = self.client.get('/api/admin/school/catalog').json()['classrooms']
+        empty = next(room for room in fresh if room['id']==empty['id'])
+        request = dict(config, grade=5, expectedRevision=empty['revision'])
+        request['section']='B'
+        url='/api/admin/school/classrooms/'+empty['id']
+        self.assertEqual(self.client.put(url, json.dumps(request), content_type='application/json',
+                         HTTP_X_CSRFTOKEN=self.token()).status_code, 200)
+        self.assertEqual(self.client.put(url, json.dumps(request), content_type='application/json',
+                         HTTP_X_CSRFTOKEN=self.token()).status_code, 409)
+        self.assertEqual(Audit.objects.filter(action='CLASSROOM_UPDATED', subject=empty['id']).count(), 2)
+
+    def test_enrollment_candidate_search_is_global_active_and_year_scoped(self):
+        self.school_fixture()
+        for i in range(40,64):
+            response=self.academic_call('users', dict(username=f'lab_{i}', name=f'Alumno Prado {i}', role='ALUMNO',
+                                      password=PASSWORD, alumnoId=i, activationRequired=i==62))
+            self.assertEqual(response.status_code,201)
+        SharedUser.objects.create(username='no_perfil', display_name='Sin perfil Prado', role='ALUMNO',
+                                  password_hash=HASH, enabled=True)
+        path='/api/admin/school/enrollments'
+        def search(term='', **args):
+            return self.client.get(path, dict(classroomId=self.room,candidateQuery=term,**args)).json()
+        self.assertTrue(search('Prado',limit=20)['hasNext'])
+        self.assertEqual(search('PRADO 63')['items'], [{'username':'lab_63','name':'Alumno Prado 63','studentId':63}])
+        self.assertEqual(search('lab_62')['items'],[])
+        self.assertEqual(search('no_perfil')['items'],[])
+        self.assertEqual(search('alumno')['items'][0]['username'],'lab_40')
+        self.assertEqual(self.school_post('enrollments',dict(classroomId=self.room,username='lab_63')).status_code,201)
+        self.assertEqual(search('lab_63')['items'],[])
+        self.assertEqual(self.school_post('enrollments',dict(classroomId=self.room,username='lab_63')).status_code,200)
+        self.assertEqual(Audit.objects.filter(action='SCHOOL_ENROLLMENT_CREATED').count(),2)
+
+    def test_course_search_retains_legacy_shape_and_rejects_invalid_queries(self):
+        self.login()
+        Course.objects.bulk_create([Course(id=i,nombre=f'Opcional {i}',docente_id=1) for i in range(10,35)])
+        path='/api/admin/v1/courses'
+        legacy=self.client.get(path).json()
+        self.assertIsInstance(legacy,list)
+        self.assertEqual(len(legacy),20)
+        self.assertEqual(self.client.get(path,{'q':'opcional 34'}).json()[0]['id'],34)
+        self.assertEqual(self.client.get(path,{'q':'34'}).json()[0]['id'],34)
+        self.assertEqual(self.client.get(path,{'q':'%_'}).json(),[])
+        self.assertEqual(self.client.get(path+'?q=3&q=4').status_code,400)
+
     def school_mark(self, **changes):
         value=dict(enrollmentId=self.enrollment,assignmentId=self.assignment,periodId=self.period,
                    assessment='Evaluación sintética',score=8,expectedVersion=-1)
@@ -149,6 +210,82 @@ class AdministrationTests(TransactionTestCase):
         self.assertEqual(self.school_mark(score=21,expectedVersion=0).status_code,400)
         self.assertEqual(self.school_mark(score=14,expectedVersion=0).status_code,200)
         self.assertEqual(self.school_mark(score=9,expectedVersion=0).status_code,409)
+
+    def quick_school_mark(self, **changes):
+        value = dict(enrollmentId=self.enrollment, assignmentId=self.assignment, periodId=self.period,
+                     score=12.75, expectedVersion=-1, entryMode='QUICK')
+        value.update(changes)
+        return self.school_post('marks', value)
+
+    def test_quick_school_marks_are_period_evaluations_with_atomic_revisions(self):
+        from .school import QUICK_MARK_EVENT, rows
+        self.school_fixture()
+        second_period = rows('SELECT id FROM school_period WHERE position=2')[0]['id']
+        for score in (-0.01, 20.01):
+            self.assertEqual(self.quick_school_mark(score=score).status_code, 400)
+        first = self.quick_school_mark(score=0)
+        second = self.quick_school_mark(periodId=second_period, score=20)
+        self.assertEqual(first.status_code, 201, first.content)
+        self.assertEqual(second.status_code, 201, second.content)
+        item = first.json()['id']
+        self.assertNotEqual(item, second.json()['id'])
+        self.assertEqual(self.quick_school_mark().status_code, 409)
+        self.assertEqual(self.quick_school_mark(quickMarkId=item, expectedVersion=1).status_code, 409)
+        update = self.quick_school_mark(quickMarkId=item, expectedVersion=0)
+        self.assertEqual(update.status_code, 200, update.content)
+        self.assertEqual(update.json(), {'id': item, 'version': 1})
+        self.assertEqual(self.quick_school_mark(quickMarkId=item, expectedVersion=0).status_code, 409)
+        projected = rows('SELECT id,assessment,score,version FROM course_grade ORDER BY assessment')
+        self.assertEqual([(g['id'], g['assessment'], float(g['score']), g['version']) for g in projected], [
+            (item, '2026/1 - Registro de periodo', 12.75, 1),
+            (second.json()['id'], '2026/2 - Registro de periodo', 20, 0),
+        ])
+        self.assertCountEqual(rows('SELECT action FROM administrative_audit WHERE subject=%s', [item]),
+                              [{'action': a} for a in ('SCHOOL_MARK_CREATED', QUICK_MARK_EVENT, 'SCHOOL_MARK_UPDATED')])
+        query = dict(classroomId=self.room, periodId=self.period)
+        endpoint = '/api/admin/school/marks'
+        self.assertNotIn('quick_entry', self.client.get(endpoint, query).json()[0])
+        self.assertTrue(self.client.get(endpoint, dict(query, includeQuick=1)).json()[0]['quick_entry'])
+        self.assertEqual(self.school_mark(score=7.25, assessment='Otra evaluación').status_code, 201)
+        self.assertEqual(self.quick_school_mark(quickMarkId=item, expectedVersion=1).status_code, 409)
+        self.assertEqual(self.school_overview()['courses'][0]['average'], 10)
+
+    def test_quick_school_mark_does_not_claim_detailed_or_direct_grades(self):
+        from .school import rows
+        self.school_fixture()
+        detailed = self.school_mark(assessment='Registro de periodo')
+        self.assertEqual(detailed.status_code, 201)
+        item = detailed.json()['id']
+        self.assertEqual(self.quick_school_mark().status_code, 409)
+        self.assertEqual(self.quick_school_mark(quickMarkId=item, expectedVersion=0).status_code, 409)
+        second_period = rows('SELECT id FROM school_period WHERE position=2')[0]['id']
+        direct = self.client.put('/api/admin/v1/courses/1/grades', json.dumps(dict(
+            studentId=1, assessment='2026/2 - Registro de periodo', score=18, maximum=20, expectedVersion=-1)),
+            content_type='application/json', HTTP_X_CSRFTOKEN=self.token())
+        self.assertIn(direct.status_code, (200, 201), direct.content)
+        before = rows('SELECT * FROM course_grade ORDER BY assessment')
+        self.assertEqual(self.quick_school_mark(periodId=second_period).status_code, 409)
+        self.assertEqual(rows('SELECT * FROM course_grade ORDER BY assessment'), before)
+        self.assertEqual(rows('SELECT id FROM school_mark'), [{'id': item}])
+
+    def test_quick_school_mark_scope_and_audited_transaction(self):
+        from django.db import IntegrityError
+        from unittest.mock import patch
+        from .school import rows
+        self.school_fixture()
+        self.assertEqual(self.quick_school_mark(assignmentId='otra-aula').status_code, 400)
+        self.assertEqual(self.quick_school_mark(assessment='Manual').status_code, 400)
+        self.assertEqual(self.quick_school_mark(entryMode='UNKNOWN').status_code, 400)
+        with patch('administration.school.record', side_effect=IntegrityError('sin auditoría')):
+            self.assertEqual(self.quick_school_mark().status_code, 409)
+        self.assertEqual(rows('SELECT id FROM school_mark'), [])
+        self.assertEqual(rows('SELECT id FROM course_grade'), [])
+        self.login('alumno')
+        self.assertIn(self.quick_school_mark().status_code, (401, 403))
+
+    def test_quick_school_mark_rejects_literal_classrooms(self):
+        self.school_fixture('LITERAL')
+        self.assertEqual(self.quick_school_mark().status_code, 400)
 
     def test_school_literal_uses_latest_and_recovery_preserves_original(self):
         from .school import rows
@@ -262,6 +399,8 @@ class AdministrationTests(TransactionTestCase):
         created = SharedUser.objects.get(pk='jery.admin')
         self.assertEqual(created.role, 'ADMIN')
         self.assertTrue(created.password_change_required)
+        self.assertTrue(bcrypt.checkpw(b'InitialAdminPassword2026!', created.password_hash.encode()))
+        self.assertEqual(self.login(username=created.username, password='InitialAdminPassword2026!').status_code, 200)
         original_hash = created.password_hash
 
         with patch.dict(os.environ, {'MAIN_ADMIN_INITIAL_PASSWORD': 'DifferentPassword2026!'}):
@@ -278,6 +417,55 @@ class AdministrationTests(TransactionTestCase):
             os.environ.pop('MAIN_ADMIN_INITIAL_PASSWORD', None)
             with self.assertRaises(CommandError):
                 call_command('provision_admin', username='new.admin', name='Administrador')
+        self.assertFalse(SharedUser.objects.filter(pk='new.admin').exists())
+
+    def test_provisioning_rejects_weak_and_precomputed_credentials(self):
+        for secret in ('short', 'á' * 37):
+            with self.subTest(), patch.dict(os.environ, {'MAIN_ADMIN_INITIAL_PASSWORD': secret}):
+                with self.assertRaises(CommandError):
+                    call_command('provision_admin', username='new.admin', name='Administrador')
+        with self.assertRaises(TypeError):
+            call_command('provision_admin', username='new.admin', name='Administrador', password_hash='not-bcrypt')
+        self.assertFalse(SharedUser.objects.filter(pk='new.admin').exists())
+        self.assertFalse(Audit.objects.filter(action='ADMIN_PROVISIONED', subject='new.admin').exists())
+
+    def test_provisioning_preserves_reserved_school_identities(self):
+        with patch.dict(os.environ, {'MAIN_ADMIN_INITIAL_PASSWORD': 'SyntheticAdmin2026!'}):
+            for username in ('alumno', 'otro', 'vacio'):
+                with self.subTest(username=username):
+                    before = SharedUser.objects.filter(pk=username).values().first()
+                    with self.assertRaises(CommandError):
+                        call_command('provision_admin', username=username, name='Administrador')
+                    self.assertEqual(SharedUser.objects.filter(pk=username).values().first(), before)
+
+    def test_provisioning_preserves_existing_disabled_admin_without_secret(self):
+        user = SharedUser.objects.get(pk='admin_test')
+        original_hash = user.password_hash
+        SharedUser.objects.filter(pk=user.pk).update(enabled=False)
+        with patch.dict(os.environ, {'MAIN_ADMIN_INITIAL_PASSWORD': ''}):
+            call_command('provision_admin', username=user.pk, stdout=StringIO())
+        user.refresh_from_db()
+        self.assertFalse(user.enabled)
+        self.assertEqual(user.password_hash, original_hash)
+        self.assertEqual(user.role, 'ADMIN')
+
+    def test_recovery_is_explicit_audited_and_preserves_disabled_admin(self):
+        user = SharedUser.objects.get(pk='admin_test')
+        old_hash = user.password_hash
+        SharedUser.objects.filter(pk=user.pk).update(enabled=False)
+        with patch.dict(os.environ, {'MAIN_ADMIN_RECOVERY_PASSWORD': 'SyntheticRecovery2026!'}):
+            with self.assertRaises(CommandError):
+                call_command('recover_admin_password', username=user.pk, confirm='other', stdout=StringIO())
+            with self.assertRaises(CommandError):
+                call_command('recover_admin_password', username='alumno', confirm='alumno', stdout=StringIO())
+            call_command('recover_admin_password', username=user.pk, confirm=user.pk, stdout=StringIO())
+        user.refresh_from_db()
+        self.assertFalse(user.enabled)
+        self.assertTrue(user.password_change_required)
+        self.assertEqual(user.role, 'ADMIN')
+        self.assertNotEqual(user.password_hash, old_hash)
+        self.assertTrue(bcrypt.checkpw(b'SyntheticRecovery2026!', user.password_hash.encode()))
+        self.assertEqual(Audit.objects.filter(action='ADMIN_PASSWORD_RECOVERED', subject=user.pk).count(), 1)
 
     def test_deployment_verification_requires_tls_and_expected_admin(self):
         SharedUser.objects.filter(pk='admin_test').update(password_change_required=True)
@@ -419,6 +607,72 @@ class AdministrationTests(TransactionTestCase):
         self.assertEqual(Audit.objects.count(), 2)
         self.assertEqual(self.client.get('/api/admin/v1/courses').json()[1]['teacherId'], 1)
 
+    def test_course_deletion_requires_known_empty_history_and_reserves_the_id(self):
+        self.prepare_academic()
+        old = self.academic_call('courses/1', {'expectedVersion': 0}, 'delete')
+        self.assertEqual(old.status_code, 409)
+        self.assertEqual(old.json()['error']['code'], 'COURSE_HISTORY_NOT_EMPTY')
+        payload = dict(id=2, name='Curso descartable', teacherUsername='teacher')
+        self.assertEqual(self.academic_call('courses', payload).status_code, 201)
+        self.assertEqual(self.academic_call('courses/2', {'expectedVersion': 1}, 'delete').status_code, 409)
+        with connection.cursor() as cursor:
+            cursor.execute("INSERT INTO timetable(id,curso_id) VALUES('slot',2)")
+        blocked = self.academic_call('courses/2', {'expectedVersion': 0}, 'delete')
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(blocked.json()['error']['code'], 'COURSE_HAS_DEPENDENCIES')
+        self.assertIn('horarios', blocked.json()['error']['message'])
+        payload['id'] = 3
+        self.assertEqual(self.academic_call('courses', payload).status_code, 201)
+        with patch('administration.academic.record', side_effect=IntegrityError('synthetic')):
+            self.assertEqual(self.academic_call('courses/3', {'expectedVersion': 0}, 'delete').status_code, 409)
+        self.assertTrue(Course.objects.filter(pk=3).exists())
+        self.assertEqual(self.academic_call('courses/3', {'expectedVersion': 0}, 'delete').status_code, 200)
+        self.assertFalse(Course.objects.filter(pk=3).exists())
+        self.assertEqual(self.academic_call('courses', payload).status_code, 409)
+        self.assertCountEqual(Audit.objects.filter(subject='3').values_list('action', flat=True),
+                              ['COURSE_CREATED', 'COURSE_DELETED'])
+
+    def test_course_archive_preserves_assignments_and_excludes_new_enrollments(self):
+        from .school import execute
+        self.school_fixture()
+        execute("INSERT INTO alumno VALUES(2,'segundo','Segundo alumno')")
+        SharedUser.objects.create(username='segundo', display_name='Segundo', role='ALUMNO',
+                                  password_hash=HASH, enabled=True, alumno_id=2)
+        self.assertEqual(self.school_mark().status_code, 201)
+        change = dict(archived=True, expectedVersion=0)
+        archived = self.academic_call('courses/1', change, 'patch')
+        self.assertEqual(archived.status_code, 200)
+        self.assertTrue(archived.json()['archived'])
+        self.assertEqual(archived.json()['version'], 1)
+        self.assertEqual(self.academic_call('courses/1', change, 'patch').status_code, 409)
+        self.assertEqual(self.client.get('/api/admin/v1/courses?status=ACTIVE').json(), [])
+        self.assertEqual(self.client.get('/api/admin/v1/courses?status=ARCHIVED').json()[0]['id'], 1)
+        self.assertEqual(self.client.get('/api/admin/school/catalog?assignableCourses=1').json()['courses'], [])
+        self.assertEqual(self.client.get('/api/admin/school/catalog').json()['courses'][0]['id'], 1)
+        apply = dict(classroomId=self.room, username='segundo')
+        self.assertEqual(self.school_post('enrollments', apply).status_code, 409)
+        self.assertEqual(self.school_post('enrollments', dict(apply, username='alumno')).status_code, 200)
+        self.assertEqual(self.school_post('assignments', dict(classroomId=self.room, courseId=1,
+                                                             teacherUsername='teacher_test')).status_code, 409)
+        self.assertEqual(self.academic_call('courses/1/students', dict(username='segundo', enrolled=True),
+                                            'put').status_code, 409)
+        self.assertEqual(self.academic_call('courses/1/students', dict(username='alumno', enrolled=True),
+                                            'put').status_code, 200)
+        self.assertEqual(self.school_overview()['courses'][0]['average'], 8)
+        active = self.academic_call('courses/1', dict(archived=False, expectedVersion=1), 'patch')
+        self.assertEqual(active.status_code, 200)
+        self.assertFalse(active.json()['archived'])
+        self.assertEqual(active.json()['version'], 2)
+        self.assertEqual(self.school_post('enrollments', apply).status_code, 201)
+        self.assertCountEqual(Audit.objects.filter(subject='1', action__startswith='COURSE_')
+                              .values_list('action', flat=True), ['COURSE_ARCHIVED', 'COURSE_REACTIVATED'])
+
+    def test_course_lifecycle_rejects_school_session(self):
+        self.login('alumno')
+        self.assertIn(self.academic_call('courses/1', dict(archived=True, expectedVersion=0), 'patch').status_code,
+                      (401, 403))
+        self.assertIn(self.academic_call('courses/1', dict(expectedVersion=0), 'delete').status_code, (401, 403))
+
     def test_course_validation_teacher_and_timetable(self):
         self.prepare_academic()
         Teacher.objects.create(id=2, nombre='Otro docente')
@@ -492,6 +746,64 @@ class AdministrationTests(TransactionTestCase):
         self.assertEqual(self.academic_call('users', value).status_code, 400)
         self.assertEqual(Audit.objects.count(), 1)
 
+    def test_directory_searches_before_pagination_and_preserves_legacy(self):
+        self.login()
+        SharedUser.objects.bulk_create([
+            SharedUser(username=f'qa_{i:02}', display_name='Caso de control', role='ALUMNO',
+                       password_hash=HASH, enabled=True) for i in range(25)
+        ])
+        SharedUser.objects.create(username='zeta_docente', display_name='María López Torres', role='DOCENTE',
+                                  password_hash=HASH, enabled=True)
+        url = '/api/admin/v1/user-directory'
+        first = self.client.get(url).json()
+        last = self.client.get(url, {'offset': 20}).json()
+        self.assertEqual((first['total'], first['pageCount'], last['offset'], last['hasNext']), (28, 2, 20, False))
+        usernames = [u['username'] for u in first['items'] + last['items']]
+        self.assertEqual(usernames, sorted(set(usernames)))
+        self.assertNotIn('zeta_docente', usernames[:20])
+        for term in ('lópez TORRES', '  torres  maría ', 'ETA_DOC'):
+            with self.subTest(term=term):
+                result = self.client.get(url, {'q': term, 'role': 'DOCENTE', 'offset': 20}).json()
+                self.assertEqual((result['total'], result['offset'], result['pageCount']), (1, 0, 1))
+                self.assertEqual(result['items'][0]['username'], 'zeta_docente')
+                self.assertEqual(result['summary'], {'total':28, 'active':28, 'inactive':0, 'archived':0})
+        self.assertEqual(self.client.get(url, {'q':'torres', 'role':'ALUMNO'}).json()['items'], [])
+        self.assertIsInstance(self.client.get('/api/admin/v1/users', {'limit':100}).json(), list)
+
+    def test_directory_preserves_state_and_reports_activation_evidence(self):
+        self.login()
+        url = '/api/admin/v1/user-directory'
+        response = self.academic_call('users', dict(username='z_pending', name='Familia sintética',
+                                      role='FAMILIAR', password=PASSWORD, activationRequired=True))
+        self.assertEqual(response.status_code, 201)
+        self.assertFalse(response.json()['enabled'])
+        self.assertTrue(Audit.objects.filter(subject='z_pending', action='ACCOUNT_ACTIVATION_REQUIRED').exists())
+        self.assertEqual(self.client.get(url, {'status':'PENDING'}).json()['items'][0]['status'], 'PENDING')
+        self.assertEqual(self.academic_call('users/z_pending/enable', {}).status_code, 200)
+        self.assertEqual(self.client.get(url).json()['summary']['active'], 3)
+        self.assertEqual(self.academic_call('users/z_pending/disable', {}).status_code, 200)
+        self.assertEqual(self.client.get(url, {'status':'DISABLED'}).json()['items'][0]['status'], 'DISABLED')
+        self.assertEqual(self.academic_call('users/z_pending/invitation', {'delivery':'SCHOOL'}).status_code, 201)
+        self.assertEqual(self.client.get(url, {'status':'PENDING'}).json()['total'], 1)
+        self.assertEqual(self.academic_call('users/z_pending/archive', {}).status_code, 200)
+        archived = self.client.get(url, {'archived':'true'}).json()
+        self.assertEqual(archived['items'][0]['status'], 'ARCHIVED')
+        self.assertEqual(archived['summary'], {'total':3, 'active':2, 'inactive':0, 'archived':1})
+        self.assertEqual(self.client.get(url, {'q':'z_pending'}).json()['total'], 0)
+        self.assertNotIn('password', str(archived))
+
+    def test_directory_rejects_invalid_parameters_and_unauthorized_users(self):
+        url = '/api/admin/v1/user-directory'
+        self.assertEqual(self.client.get(url).status_code, 401)
+        self.reviewer_fixture()
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.login()
+        for args in ('?role=FORGED','?limit=101','?offset=-1','?archived=1','?q=a&q=b',
+                     '?status=ARCHIVED','?archived=true&status=ACTIVE','?extra=x','?q='+'a'*101):
+            with self.subTest(args=args):
+                self.assertEqual(self.client.get(url+args).status_code, 400)
+        self.assertEqual(self.client.get(url, {'q': '%_'}).json()['total'], 0)
+
     def test_admin_can_reenable_regular_account(self):
         self.login()
         self.assertEqual(self.academic_call('users/alumno/disable', {}).status_code, 200)
@@ -556,23 +868,44 @@ class AdministrationTests(TransactionTestCase):
         with connection.cursor() as cursor:
             cursor.execute("INSERT INTO alumno VALUES(1,'alumno','Alumno')")
             cursor.execute('INSERT INTO matricula VALUES(1,1)')
-        value=dict(studentId=1,assessment='Evaluación',score=18.5,maximum=20,expectedRecordedAt='NEW')
+        value=dict(studentId=1,assessment='Evaluación',score=18.5,maximum=20,expectedVersion=-1)
         response=self.academic_call('courses/1/grades',value,'put')
         self.assertEqual(response.status_code,200)
         self.assertEqual(response.json()['score'],18.5)
         self.assertEqual(self.academic_call('courses/1/grades',value,'put').status_code,409)
-        value.update(score=19,expectedRecordedAt=response.json()['recordedAt'])
+        value.update(score=19,expectedVersion=response.json()['version'])
         self.assertEqual(self.academic_call('courses/1/grades',value,'put').status_code,200)
         with connection.cursor() as cursor:
             cursor.execute('DELETE FROM matricula')
         self.assertEqual(self.academic_call('courses/1/grades',value,'put').status_code,404)
+
+    def test_grade_echoes_the_persisted_lima_version_across_new_year(self):
+        self.login()
+        with connection.cursor() as cursor:
+            cursor.execute("INSERT INTO alumno VALUES(1,'alumno','Alumno')")
+            cursor.execute('INSERT INTO matricula VALUES(1,1)')
+        payload = dict(studentId=1, assessment='Cambio de año', score=12, maximum=20,
+                       expectedVersion=-1)
+        with patch('administration.grades.datetime') as clock:
+            clock.now.return_value = datetime(2026, 12, 31, 23, 59, 59, 123456)
+            response = self.academic_call('courses/1/grades', payload, 'put')
+            self.assertEqual(response.status_code, 200)
+            first = response.json()
+            self.assertEqual(first['recordedAt'], '2026-12-31 23:59:59.123456')
+            payload.update(score=16, expectedVersion=first['version'])
+            clock.now.return_value = datetime(2027, 1, 1, 0, 0)
+            response = self.academic_call('courses/1/grades', payload, 'put')
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()['id'], first['id'])
+            self.assertEqual(response.json()['recordedAt'], '2027-01-01 00:00:00.0')
+            self.assertEqual(self.academic_call('courses/1/grades', payload, 'put').status_code, 409)
 
     def test_grade_rejects_invalid_numbers_and_rolls_back_audit_failure(self):
         self.login()
         with connection.cursor() as cursor:
             cursor.execute("INSERT INTO alumno VALUES(1,'alumno','Alumno')")
             cursor.execute('INSERT INTO matricula VALUES(1,1)')
-        value=dict(studentId=1,assessment='Evaluación',score=18,maximum=20)
+        value=dict(studentId=1,assessment='Evaluación',score=18,maximum=20,expectedVersion=-1)
         for field,invalid in [('score',True),('score',20.001),('score',-1),('maximum',0),('maximum',1001),('score','18')]:
             candidate=dict(value);candidate[field]=invalid
             self.assertEqual(self.academic_call('courses/1/grades',candidate,'put').status_code,400)
@@ -581,6 +914,24 @@ class AdministrationTests(TransactionTestCase):
         with connection.cursor() as cursor:
             cursor.execute('SELECT COUNT(*) FROM course_grade')
             self.assertEqual(cursor.fetchone()[0],0)
+
+    def test_grade_refresh_and_legacy_request_without_revision(self):
+        self.login()
+        with connection.cursor() as cursor:
+            cursor.execute("INSERT INTO alumno VALUES(1,'alumno','Alumno')")
+            cursor.execute('INSERT INTO matricula VALUES(1,1)')
+        value = dict(studentId=1, assessment='Revisión', score=12, maximum=20)
+        path = 'courses/1/grades'
+        old = self.academic_call(path, {**value, 'expectedRecordedAt': 'NEW'}, 'put')
+        self.assertEqual(old.status_code, 409)
+        self.assertEqual(old.json()['error']['code'], 'VERSION_REQUIRED')
+        for invalid in [True, '0', 0.0, -2, 9007199254740992]:
+            self.assertEqual(self.academic_call(path, {**value, 'expectedVersion': invalid}, 'put').status_code, 400)
+        first = self.academic_call(path, {**value, 'expectedVersion': -1}, 'put')
+        self.assertEqual(first.status_code, 200)
+        current = self.client.get('/api/admin/v1/' + path, dict(studentId=1, assessment=value['assessment']))
+        self.assertEqual(current.json(), first.json())
+        self.assertEqual(current.json()['version'], 0)
 
     def moderation_fixture(self, media=False):
         from .moderation import execute,now
@@ -1094,6 +1445,34 @@ class AdministrationTests(TransactionTestCase):
         from .views import fingerprint
         self.assertEqual(token[1],fingerprint(SharedUser.objects.get(pk='alumno')))
         self.assertEqual(token[2:],('ACTIVATE','SCHOOL'))
+
+    def test_invitation_lifetime_is_thirty_minutes_across_new_year(self):
+        self.login()
+        self.assertEqual(self.academic_call('users/alumno/contact', {
+            'email': 'family@example.test', 'verified': False,
+        }).status_code, 200)
+        created = datetime(2026, 12, 31, 23, 50)
+        expires = datetime(2027, 1, 1, 0, 20)
+        with self.settings(EMAIL_HOST='smtp.example.test', DEFAULT_FROM_EMAIL='school@example.test'):
+            for delivery in ('SCHOOL', 'EMAIL'):
+                with self.subTest(delivery=delivery):
+                    with patch('administration.account_access.now', return_value=created), \
+                            patch('administration.account_access.send_mail') as send:
+                        response = self.academic_call('users/alumno/invitation', {'delivery': delivery})
+                    self.assertEqual(response.status_code, 201)
+                    self.assertEqual(response.json()['expiresAt'], expires.isoformat())
+                    if delivery == 'EMAIL':
+                        send.assert_called_once()
+                        self.assertNotIn('code', response.json())
+                    else:
+                        send.assert_not_called()
+                        self.assertIn('code', response.json())
+                    with connection.cursor() as cursor:
+                        cursor.execute('SELECT created_at, expires_at FROM account_access_token '
+                                       'WHERE username=%s AND delivery=%s AND used_at IS NULL', ['alumno', delivery])
+                        issued, deadline = (datetime.fromisoformat(str(value)) for value in cursor.fetchone())
+                    self.assertEqual((issued, deadline), (created, expires))
+                    self.assertEqual(deadline - issued, timedelta(minutes=30))
 
     def test_account_contacts_are_admin_only_and_unique(self):
         self.assertEqual(self.client.get('/api/admin/v1/users/alumno/contact').status_code,401)

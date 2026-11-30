@@ -10,7 +10,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
-@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:reviewer_boundary;DB_CLOSE_DELAY=-1","main.admin.username=reviewer_boundary_admin","main.admin.password=SyntheticReviewerBoundary2026!"})
+@org.springframework.context.annotation.Import(pe.tecsup.main.AdminTestFixture.class)
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:reviewer_boundary;DB_CLOSE_DELAY=-1","test.admin.username=reviewer_boundary_admin","test.admin.password=SyntheticReviewerBoundary2026!"})
 @AutoConfigureMockMvc @Transactional
 class ReviewerBoundaryTest {
  @Autowired MockMvc mvc;@Autowired JdbcTemplate db;@Autowired IdentityService users;

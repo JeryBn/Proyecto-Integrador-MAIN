@@ -25,11 +25,12 @@ services:
       MAIN_DB_URL: jdbc:mysql://mysql:3306/${DB_NAME:-colegia}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=America/Lima
       MAIN_DB_USER: ${DB_USER:-colegia_app}
       MAIN_DB_PASSWORD: ${DB_PASSWORD:?Prepara .env}
+      SPRING_FLYWAY_ENABLED: ${SPRING_FLYWAY_ENABLED:-false}
       MAIN_DEMO_ENABLED: "false"
       MAIN_ADMIN_LEGACY_ENABLED: "false"
-      MAIN_ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
-      MAIN_ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Prepara .env}
       MAIN_AI_PROVIDER: ${AI_PROVIDER:-disabled}
+      MAIN_AI_SUPERVISED_DEMO: "true"
+      MAIN_AI_DEMO_USERS: ${AI_SCHOOL_DEMO_USERS:-demo_alumno,demo_docente,demo_apoderado}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       MAIN_OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
       MAIN_OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma3:4b}
@@ -51,6 +52,10 @@ services:
       MAIN_DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Prepara .env}
       MAIN_ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       MAIN_DJANGO_HOSTS: localhost,127.0.0.1,django-admin,web-admin
+      COLEGIA_WEB_ACCESS_ENABLED: ${COLEGIA_WEB_ACCESS_ENABLED:-true}
+      COLEGIA_WEB_ACCESS_ADMIN_ORIGIN: http://localhost:${WEB_ADMIN_PORT:-5174}
+      COLEGIA_WEB_ACCESS_SCHOOL_ORIGIN: http://localhost:${WEB_USER_PORT:-5173}
+      COLEGIA_WEB_ACCESS_SPRING: http://springboot:8081
       MAIN_DB_HOST: mysql
       MAIN_DB_PORT: 3306
       MAIN_DB_NAME: ${DB_NAME:-colegia}

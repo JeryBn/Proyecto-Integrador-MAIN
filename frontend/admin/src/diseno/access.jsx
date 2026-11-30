@@ -1,21 +1,118 @@
-import React,{useRef,useState} from 'react';
-import './account-access.css';
-import {StitchScreen,Original,Material} from './stitch-renderer.jsx';
-export function portalUrl(kind){const url=new URL(location.href);url.port=kind==='admin'?'5174':'5173';url.pathname=kind==='admin'?'/':'/login.html';url.search='';url.hash='';return (kind==='admin'?import.meta.env.VITE_ADMIN_URL:import.meta.env.VITE_USER_URL)||url.href;}
-export function AccessLayout({admin=false,children}){return <div className="stitch"><div className="bg-surface min-h-screen p-space-xl">{children}</div></div>;}
-export function StitchAccess({admin=false,onSubmit,formRef,username,password,onUsername,onPassword,busy,error,notice}){
- const [visible,setVisible]=useState(false),[help,setHelp]=useState(false),[access,setAccess]=useState(()=>new URLSearchParams(location.search).get('access')||'');
- function openAccess(mode){if(admin){const url=new URL(portalUrl('usuario'));url.searchParams.set('access',mode);location.href=url.href;}else setAccess(mode);}
- const fields={identifier:({attrs})=><input {...attrs} id="identifier" name="username" autoComplete="username" required placeholder={admin?'Tu usuario administrativo':'Tu usuario institucional'} value={username} onChange={onUsername?e=>onUsername(e.target.value):undefined}/>,
- 'access-password':({attrs})=><input {...attrs} name="password" autoComplete="current-password" required type={visible?'text':'password'} value={password} onChange={onPassword?e=>onPassword(e.target.value):undefined}/>,
- 'access-submit':({attrs})=><button {...attrs} disabled={busy} type="submit">{busy?'Ingresando…':'Ingresar a COLEGIA'}</button>,
- 'password-eye':({attrs})=><button {...attrs} type="button" aria-label={visible?'Ocultar contraseña':'Mostrar contraseña'} aria-pressed={visible} onClick={()=>setVisible(v=>!v)}><Material>{visible?'visibility_off':'visibility'}</Material></button>};
- const slots={...fields,'community-tab':({attrs})=><button {...attrs} className={'stitch-access-tab '+(!admin?'selected':'')} type="button" onClick={()=>admin&&(location.href=portalUrl('usuario'))}><Material>school</Material>Comunidad Escolar</button>,'admin-tab':({attrs})=><button {...attrs} className={'stitch-access-tab '+(admin?'selected':'')} type="button" onClick={()=>!admin&&(location.href=portalUrl('admin'))}><Material>admin_panel_settings</Material>Directivo / Admin</button>,
- 'access-form':({attrs,node})=><form {...attrs} method="post" action={admin?undefined:"/login"} ref={formRef} onSubmit={onSubmit}>{node.children.map((child,index)=><Original key={index} node={child} slots={slots} bindings={{'DNI, Matrícula o Código Institucional':'Usuario institucional','Recordar mi sesión en este equipo escolar':'Acceso con sesión institucional'}}/>)}<input type="hidden" name="csrfToken"/>{error&&<p className="stitch-error" role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}<div className="colegia-family-registration"><span>¿Eres apoderado y aún no tienes cuenta?</span><button type="button" onClick={()=>openAccess('family')}>Crear cuenta de apoderado <Material>arrow_forward</Material></button></div></form>,
- 'account-help':({attrs,children,node})=><button {...attrs} className={(attrs.className||'')+' stitch-help-link'} type="button" onClick={()=>{const label=JSON.stringify(node.children||[]);if(label.includes('Activar cuenta'))openAccess('activate');else if(label.includes('Olvidaste'))openAccess('reset');else setHelp(true);}}>{children()}</button>};
-return <><StitchScreen name="login" slots={slots} bindings={{'Acceso Unificado a la Plataforma':admin?'Acceso a Administración':'Acceso Unificado a la Plataforma','DNI, Matrícula o Código Institucional':'Usuario institucional','DNI o Código Institucional':'Usuario institucional','Recordar mi sesión en este equipo escolar':'Acceso con sesión institucional'}}/>{help&&<div className="stitch-help-modal" role="dialog" aria-modal="true" aria-labelledby="stitch-help-title"><div><h2 id="stitch-help-title">Ayuda con tu cuenta</h2><p>Solicita a la administración del colegio la creación o el restablecimiento de tu usuario. Para consultar notas como apoderado se necesita un vínculo verificado.</p><button autoFocus onClick={()=>setHelp(false)}>Entendido</button></div></div>}</>;
+import React, { useEffect, useRef, useState } from 'react';
+import { ACCESS_LOGIN, ACCESS_PAGE, prepareUnifiedAccess, sendUnifiedAccess } from './unified-access-client.mjs';
+import { Material, StitchScreen } from './stitch-renderer.jsx';
+
+export function StitchAccess({ onSubmit, username, password, onUsername, onPassword, busy, disabled, error, notice, common, formRef, links }) {
+  const [visible, setVisible] = useState(false);
+  const [help, setHelp] = useState(false);
+  const [commonAvailable, setCommonAvailable] = useState(false);
+
+  useEffect(() => {
+    if (common) return;
+    let active = true;
+    prepareUnifiedAccess().then(() => {
+      if (active) setCommonAvailable(true);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [common]);
+
+  const slots = {
+    identifier: ({ attrs }) => (
+      <input {...attrs} id="identifier" name="username" type="text" autoComplete="username"
+        placeholder={common ? "Tu usuario institucional" : "Tu usuario administrativo"} value={username}
+        onChange={onUsername && (event => onUsername(event.target.value))} required />
+    ),
+    'access-password': ({ attrs }) => (
+      <input {...attrs} id="access-password" name="password" type={visible ? 'text' : 'password'}
+        autoComplete="current-password" value={password}
+        onChange={onPassword && (event => onPassword(event.target.value))} required />
+    ),
+    'password-eye': ({ attrs }) => (
+      <button {...attrs} type="button" aria-label={visible ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+        aria-pressed={visible} onClick={() => setVisible(open => !open)}>
+        <Material>{visible ? 'visibility_off' : 'visibility'}</Material>
+      </button>
+    ),
+    'access-submit': ({ attrs, children }) => (
+      <button {...attrs} type="submit" disabled={busy || disabled}>{busy ? 'Ingresando…' : children()}</button>
+    ),
+    'access-form': ({ attrs, children }) => (
+      <form {...attrs} method="post" action={common ? ACCESS_LOGIN : undefined} ref={formRef} onSubmit={onSubmit}>
+        {children()}
+        {common && <input type="hidden" name="csrfmiddlewaretoken" />}
+        {error && <p className="stitch-error" role="alert">{error}</p>}
+        {notice && <p role="status">{notice}</p>}
+      </form>
+    ),
+    'account-unified-recovery': common ? ({ attrs }) => (
+      <button type="button" className={attrs.className + ' !bg-transparent !border-0 !p-0 cursor-pointer'}
+        onClick={() => setHelp(true)}>¿Olvidaste tu contraseña?</button>
+    ) : ({ attrs, children }) => (
+      <button type="button" className={attrs.className + ' !bg-transparent !border-0 !p-0 !text-secondary cursor-pointer'}
+        onClick={() => setHelp(true)}>{children()}</button>
+    ),
+    'account-school-options': common && links ? () => (
+      <div className="flex flex-col gap-space-sm text-center">
+        <p>¿Primer ingreso escolar? <a className="text-secondary font-bold" href={links.activate}>Activar cuenta</a></p>
+        <a className="text-secondary font-bold" href={links.family}>Crear cuenta de apoderado</a>
+      </div>
+    ) : commonAvailable ? () => (
+      <a className="text-secondary font-bold" href={ACCESS_PAGE}>Acceso principal de COLEGIA</a>
+    ) : null,
+    'account-support': ({ attrs, children }) => (
+      <button type="button" className={attrs.className + ' !bg-transparent !border-0 !p-0 !text-secondary cursor-pointer'}
+        onClick={() => setHelp(true)}>{children()}</button>
+    ),
+  };
+
+  return <>
+    <StitchScreen name="login" slots={slots} bindings={common ? {
+      'Acceso a Administración': 'Acceso a la Plataforma',
+      'Ingresa con tus credenciales administrativas.': 'Ingresa con tus credenciales institucionales.',
+      'Usuario administrativo': 'Usuario',
+    } : undefined} />
+    {help && <div className="stitch-help-modal" role="dialog" aria-modal="true" aria-labelledby="admin-help-title">
+      <div>
+        <h2 id="admin-help-title">Recuperar acceso</h2>
+        {common && links && <p><a className="text-secondary font-bold" href={links.reset}>Recuperar acceso escolar</a></p>}
+        <p>Para recuperar acceso administrativo, contacta al responsable técnico del colegio.</p>
+        <button autoFocus onClick={() => setHelp(false)}>Entendido</button>
+      </div>
+    </div>}
+  </>;
 }
-export function CommunityLogin(){const form=useRef(null),[busy,setBusy]=useState(false),[error,setError]=useState(new URLSearchParams(location.search).has('error')?'Usuario o contraseña incorrectos. Intenta nuevamente.':'');
-async function submit(event){event.preventDefault();if(busy)return;setBusy(true);setError('');try{const response=await fetch('/login-token',{credentials:'same-origin',cache:'no-store'});if(!response.ok)throw Error('No pudimos preparar el acceso. Intenta nuevamente.');const token=await response.json();const field=form.current.elements.namedItem('csrfToken');field.name=token.parameterName;field.value=token.token;HTMLFormElement.prototype.submit.call(form.current);}catch(e){setError(e.message||'No hay conexión con el servidor. Intenta nuevamente.');setBusy(false);}}
-return <StitchAccess formRef={form} onSubmit={submit} busy={busy} error={error} notice={new URLSearchParams(location.search).has('salida')?'Cerraste tu sesión correctamente.':''}/>;
+
+export function UnifiedAccess() {
+  const form = useRef(null);
+  const submitting = useRef(false);
+  const [prepared, setPrepared] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(() => new URLSearchParams(location.search).has('error')
+    ? 'Usuario o contraseña incorrectos. Intenta nuevamente.' : '');
+
+  useEffect(() => {
+    let active = true;
+    prepareUnifiedAccess().then(value => {
+      if (active) setPrepared(value);
+    }).catch(() => {
+      if (active) setError('El acceso común no está disponible. Actualiza la página para volver a intentar.');
+    });
+    return () => { active = false; };
+  }, []);
+
+  function submit(event) {
+    event.preventDefault();
+    if (!prepared || submitting.current) return;
+    submitting.current = true;
+    try {
+      sendUnifiedAccess(form.current, prepared.token, element => HTMLFormElement.prototype.submit.call(element));
+      setBusy(true);
+    } catch {
+      submitting.current = false;
+      setError('No pudimos preparar el acceso. Actualiza la página para volver a intentar.');
+    }
+  }
+
+  return <StitchAccess common formRef={form} onSubmit={submit} error={error} links={prepared?.links}
+    busy={busy} disabled={!prepared} />;
 }

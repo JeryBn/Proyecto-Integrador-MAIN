@@ -13,7 +13,8 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:academic_admin;DB_CLOSE_DELAY=-1","main.admin.username=admin_academic","main.admin.password=SyntheticAcademic2026!"})
+@org.springframework.context.annotation.Import(pe.tecsup.main.AdminTestFixture.class)
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:academic_admin;DB_CLOSE_DELAY=-1","test.admin.username=admin_academic","test.admin.password=SyntheticAcademic2026!"})
 @AutoConfigureMockMvc @Transactional
 class AcademicAdministrationTest {
  @Autowired AcademicAdministration administration;@Autowired IdentityService users;@Autowired AcademicService academic;

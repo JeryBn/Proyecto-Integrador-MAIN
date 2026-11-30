@@ -14,7 +14,8 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:attachment_tests;DB_CLOSE_DELAY=-1","main.admin.username=admin_files","main.admin.password=SyntheticFiles2026!"})
+@org.springframework.context.annotation.Import(pe.tecsup.main.AdminTestFixture.class)
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:attachment_tests;DB_CLOSE_DELAY=-1","test.admin.username=admin_files","test.admin.password=SyntheticFiles2026!"})
 @AutoConfigureMockMvc @Transactional
 class MessageAttachmentIntegrationTest {
  @Autowired IdentityService users; @Autowired CommunicationService chat;

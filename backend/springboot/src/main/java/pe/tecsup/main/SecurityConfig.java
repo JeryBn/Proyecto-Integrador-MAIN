@@ -1,43 +1,24 @@
 package pe.tecsup.main;
 import org.springframework.context.annotation.*;
+import org.springframework.security.authentication.ProviderManager;
+import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
-import org.springframework.security.provisioning.InMemoryUserDetailsManager;
-import org.springframework.security.core.userdetails.User;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
+import pe.tecsup.main.community.IdentityService;
 @Configuration
 public class SecurityConfig {
     @Bean PasswordEncoder encoder(){return new BCryptPasswordEncoder();}
-    public InMemoryUserDetailsManager users(PasswordEncoder encoder,
-                                           @Value("${main.admin.username:admin}") String adminUsername,
-                                           @Value("${main.admin.password-hash:}") String adminHash,
-                                           @Value("${main.admin.password:}") String adminPassword){
-        if (!adminPassword.isBlank()) {
-            if (!adminHash.isBlank() || adminPassword.length() < 12)
-                throw new IllegalArgumentException("Usa contraseña administrativa de al menos 12 caracteres o hash, no ambos.");
-            adminHash = encoder.encode(adminPassword);
-        }
-        var users = new InMemoryUserDetailsManager(
-                User.withUsername("alumno").password(encoder.encode("MainDemo2026!")).roles("ALUMNO").build(),
-                User.withUsername("otro").password(encoder.encode("MainDemo2026!")).roles("ALUMNO").build(),
-                User.withUsername("vacio").password(encoder.encode("MainDemo2026!")).roles("ALUMNO").build());
-        if (!adminHash.isBlank()) {
-            if (adminUsername.isBlank() || users.userExists(adminUsername) || !adminHash.matches("\\$2[aby]\\$\\d{2}\\$[./A-Za-z0-9]{53}"))
-                throw new IllegalArgumentException("Cuenta administrativa inválida: usa nombre distinto de las demos y hash BCrypt válido.");
-            users.createUser(User.withUsername(adminUsername).password(adminHash).roles("ADMIN").build());
-        }
-        return users;
-    }
     @Bean HttpSessionCsrfTokenRepository csrfRepository(){ return new HttpSessionCsrfTokenRepository(); }
     @Bean org.springframework.security.core.session.SessionRegistry sessionRegistry(){return new org.springframework.security.core.session.SessionRegistryImpl();}
     @Bean org.springframework.security.web.session.HttpSessionEventPublisher sessionEvents(){return new org.springframework.security.web.session.HttpSessionEventPublisher();}
     @Bean @Order(1) SecurityFilterChain administrativeSecurity(HttpSecurity http, HttpSessionCsrfTokenRepository csrfRepository, org.springframework.jdbc.core.JdbcTemplate db,
-            @Value("${main.admin.legacy-enabled:true}") boolean legacyEnabled) throws Exception {
+            @Value("${main.admin.legacy-enabled:false}") boolean legacyEnabled) throws Exception {
         if(!legacyEnabled){
             http.securityMatcher("/api/admin/**","/moderation.html","/moderation.js","/moderation.css")
                 .authorizeHttpRequests(a->a.anyRequest().denyAll())
@@ -45,7 +26,7 @@ public class SecurityConfig {
                     .accessDeniedHandler((req,res,ex)->adminError(res,410,"ADMIN_MOVED_TO_DJANGO")));
             return http.build();
         }
-        http.addFilterBefore(new pe.tecsup.main.community.SharedIdentityFilter(db), org.springframework.security.web.authentication.logout.LogoutFilter.class);
+        http.addFilterBefore(new pe.tecsup.main.community.SharedIdentityFilter(db, false), org.springframework.security.web.authentication.logout.LogoutFilter.class);
         http.securityMatcher("/api/admin/**","/moderation.html","/moderation.js","/moderation.css")
                 .csrf(c -> c.csrfTokenRepository(csrfRepository))
                 .authorizeHttpRequests(a -> a.requestMatchers("/api/admin/csrf", "/api/admin/login").permitAll().anyRequest().hasRole("ADMIN"))
@@ -74,8 +55,14 @@ public class SecurityConfig {
         res.setStatus(status); res.setContentType("application/json;charset=UTF-8");
         res.getWriter().write("{\"error\":{\"code\":\""+code+"\",\"message\":\"Acceso rechazado\"}}");
     }
-    @Bean @Order(2) SecurityFilterChain security(HttpSecurity http, HttpSessionCsrfTokenRepository csrfRepository, org.springframework.jdbc.core.JdbcTemplate db) throws Exception {
-        http.addFilterBefore(new pe.tecsup.main.community.SharedIdentityFilter(db), org.springframework.security.web.authentication.logout.LogoutFilter.class);
+    @Bean @Order(2) SecurityFilterChain security(HttpSecurity http, HttpSessionCsrfTokenRepository csrfRepository,
+            org.springframework.jdbc.core.JdbcTemplate db, IdentityService identities, PasswordEncoder encoder) throws Exception {
+        var schoolProvider = new DaoAuthenticationProvider();
+        schoolProvider.setUserDetailsService(identities::loadSchoolUserByUsername);
+        schoolProvider.setPasswordEncoder(encoder);
+        // A manager without a parent cannot fall back to the general identity provider.
+        http.authenticationManager(new ProviderManager(schoolProvider));
+        http.addFilterBefore(new pe.tecsup.main.community.SharedIdentityFilter(db, true), org.springframework.security.web.authentication.logout.LogoutFilter.class);
         http.csrf(c -> c.csrfTokenRepository(csrfRepository));
         http.authorizeHttpRequests(a->a.requestMatchers("/login.html","/login-token","/app.css","/login.js","/bienvenida.html","/school-public.css","/school-public.js","/favicon.ico","/favicon.svg","/error",
                         "/admin.html","/assets/**","/diseno/**","/actuator/health","/api/access/**").permitAll()

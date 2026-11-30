@@ -20,6 +20,7 @@ import pe.tecsup.main.mobile.data.StudentGrades
  var score by remember {mutableStateOf("")}
  var maximum by remember {mutableStateOf("20")}
  var validation by remember {mutableStateOf("")}
+ val current=model.teachingGrades.firstOrNull{it.studentId==student?.studentId}?.grades?.firstOrNull{it.assessment==assessment.trim()}
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
   PageHeading("Calificaciones"){model.teachingCourse=null}
   Text(model.teachingCourse?.name.orEmpty(),style=MaterialTheme.typography.titleLarge)
@@ -37,26 +38,34 @@ import pe.tecsup.main.mobile.data.StudentGrades
        Text(grade.assessment,style=MaterialTheme.typography.bodyMedium)
        Text(grade.score+" / "+grade.maximum,modifier=Modifier.testTag("grade-score-"+row.studentId+"-"+grade.assessment),style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
       }
-      TextButton(modifier=Modifier.semantics{contentDescription="Editar "+grade.assessment+" de "+row.name},enabled=!model.accountBusy,onClick={student=row;editing=grade;assessment=grade.assessment;score=grade.score;maximum=grade.maximum;validation=""}){Text("Editar")}
+      TextButton(modifier=Modifier.semantics{contentDescription="Editar "+grade.assessment+" de "+row.name},enabled=!model.accountBusy&&grade.version!=null,onClick={model.clearGradeConflict();student=row;editing=grade;assessment=grade.assessment;score=grade.score;maximum=grade.maximum;validation=""}){Text("Editar")}
      }
     }
-    TextButton(enabled=!model.accountBusy,onClick={student=row;editing=null;assessment="";score="";maximum="20";validation=""}){Text("Registrar nota")}
+    TextButton(enabled=!model.accountBusy,onClick={model.clearGradeConflict();student=row;editing=null;assessment="";score="";maximum="20";validation=""}){Text("Registrar nota")}
    }}
   }
  }
  if(student!=null)AlertDialog(onDismissRequest={if(!model.accountBusy)student=null},title={Text(if(editing==null)"Registrar nota" else "Editar nota")},text={
   Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
    Text(student!!.name)
-   OutlinedTextField(value=assessment,onValueChange={assessment=it.take(120)},enabled=editing==null && !model.accountBusy,label={Text("Evaluación")},singleLine=true)
+   OutlinedTextField(value=assessment,onValueChange={assessment=it.take(120)},enabled=editing==null && !model.accountBusy && !model.gradeConflict,label={Text("Evaluación")},singleLine=true)
    OutlinedTextField(value=score,onValueChange={score=it.take(10)},enabled=!model.accountBusy,label={Text("Nota")},singleLine=true)
    OutlinedTextField(value=maximum,onValueChange={maximum=it.take(10)},enabled=!model.accountBusy,label={Text("Escala máxima")},singleLine=true)
    if(validation.isNotBlank())Text(validation,color=MaterialTheme.colorScheme.error)
    if(model.accountError.isNotBlank())Text(model.accountError,color=MaterialTheme.colorScheme.error)
+   if(model.gradeConflict){
+    Text("Tu borrador se conserva. Consulta la nota antes de volver a guardar.")
+    TextButton(onClick=model::loadTeaching,enabled=!model.accountBusy){Text("Consultar nota actual")}
+    if(current?.version!=null && current.version!=editing?.version){
+     Text("Nota actual: ${current.score} / ${current.maximum}")
+     TextButton(onClick={editing=current;model.clearGradeConflict()},enabled=!model.accountBusy){Text("Usar revisión actual")}
+    }
+   }
   }
- },confirmButton={TextButton(enabled=!model.accountBusy,onClick={
+ },confirmButton={TextButton(enabled=!model.accountBusy&&!model.gradeConflict,onClick={
    val value=score.replace(',','.').toBigDecimalOrNull();val max=maximum.replace(',','.').toBigDecimalOrNull()
    if(assessment.isBlank()||value==null||max==null||max.signum()<=0||max>1000.toBigDecimal()||value.signum()<0||value>max||value.stripTrailingZeros().scale()>2||max.stripTrailingZeros().scale()>2)validation="Indica evaluación y una nota válida entre 0 y la escala, con hasta dos decimales."
    else if(editing==null && student!!.grades.any{it.assessment.equals(assessment.trim(),true)})validation="Ya existe esa evaluación. Usa Editar para cambiar su nota."
-   else model.saveGrade(student!!.studentId,assessment,score,maximum,editing?.recordedAt?:"NEW"){student=null}
+   else model.saveGrade(student!!.studentId,assessment,score,maximum,editing?.version?:-1L){student=null}
  }){Text(if(model.accountBusy)"Guardando…" else "Guardar")}},dismissButton={TextButton(enabled=!model.accountBusy,onClick={student=null}){Text("Cancelar")}})
 }

@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class IdentityService implements UserDetailsService {
+ private static final Set<String> SCHOOL_ROLES=Set.of("ALUMNO","DOCENTE","FAMILIAR");
  private final JdbcTemplate db;private final PasswordEncoder encoder;private final SessionRegistry sessions;private final Clock clock;private final AdministrativeAudit audit;
  public IdentityService(JdbcTemplate db,PasswordEncoder encoder,SessionRegistry sessions,Clock clock,AdministrativeAudit audit){this.db=db;this.encoder=encoder;this.sessions=sessions;this.clock=clock;this.audit=audit;}
  public record Account(String username,String name,String role,boolean enabled,Long alumnoId,Long docenteId){}
@@ -27,8 +28,19 @@ public class IdentityService implements UserDetailsService {
  public Account active(String username){var a=account(username);if(!a.enabled())throw DomainException.denied();return a;}
  public void admin(String username){if(!active(username).role().equals("ADMIN"))throw DomainException.denied();}
  @Override public UserDetails loadUserByUsername(String username){
-  var rows=db.query("SELECT * FROM main_user WHERE username=?",(r,n)->new SharedIdentity(r.getString("username"),r.getString("password_hash"),
-   r.getBoolean("enabled"),java.util.List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_"+r.getString("role")))),username);
+  return loadIdentity(username,false);
+ }
+ public UserDetails loadSchoolUserByUsername(String username){
+  return loadIdentity(username,true);
+ }
+ static boolean isSchoolRole(String role){return role!=null&&SCHOOL_ROLES.contains(role);}
+ private UserDetails loadIdentity(String username,boolean schoolOnly){
+  var rows=db.query("SELECT username,password_hash,enabled,role FROM main_user WHERE username=?",(r,n)->{
+   String role=r.getString("role");
+   if(schoolOnly&&!isSchoolRole(role))throw new UsernameNotFoundException("Cuenta no disponible.");
+   return new SharedIdentity(r.getString("username"),r.getString("password_hash"),r.getBoolean("enabled"),
+    java.util.List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_"+role)));
+  },username);
   if(rows.isEmpty())throw new UsernameNotFoundException("Cuenta no disponible.");return rows.getFirst();
  }
  public Map<String,String> profile(String username){
@@ -63,13 +75,10 @@ public class IdentityService implements UserDetailsService {
   db.update("INSERT INTO main_user(username,display_name,role,password_hash,enabled,alumno_id,docente_id) VALUES(?,?,?,?,TRUE,?,?)",
    username,name,input.role(),encoder.encode(input.password()),student,teacher);audit.record(actor,"ACCOUNT_CREATED",username);return account(username);
  }
- @Transactional public void bootstrap(String username,String name,String role,String hash,Long student,Long teacher){
+ @Transactional public void bootstrapDemoStudent(String username,String name,String hash,long student){
   if(db.queryForObject("SELECT COUNT(*) FROM main_user WHERE username=?",Long.class,username)==0)
-   db.update("INSERT INTO main_user(username,display_name,role,password_hash,enabled,alumno_id,docente_id) VALUES(?,?,?,?,TRUE,?,?)",username,name,role,hash,student,teacher);
-  else{
-   if(!account(username).role().equals(role))throw new IllegalStateException("Colisión de rol en la cuenta de arranque.");
-   if(role.equals("ADMIN"))db.update("UPDATE main_user SET password_hash=?,enabled=TRUE WHERE username=?",hash,username);
-  }
+   db.update("INSERT INTO main_user(username,display_name,role,password_hash,enabled,alumno_id) VALUES(?,?,'ALUMNO',?,TRUE,?)",username,name,hash,student);
+  else if(!account(username).role().equals("ALUMNO"))throw new IllegalStateException("Colisión de rol en la cuenta de demostración.");
  }
  public static void page(int offset,int limit){if(offset<0||offset>1_000_000||limit<1||limit>100)throw DomainException.invalid("Paginación: offset 0..1000000; limit 1..100.");}
  public List<Account> users(String actor,int offset,int limit){

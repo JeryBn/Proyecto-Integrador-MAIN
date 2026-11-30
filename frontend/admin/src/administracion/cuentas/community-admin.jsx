@@ -1,9 +1,20 @@
 import {AccountInvitations} from '../../diseno/account-invitations.jsx';
 import { useEffect, useRef, useState } from 'react';
+import {
+  ACCOUNT_STATUS, DIRECTORY_ROLES, DIRECTORY_STATES, confirmedAccount,
+  focusCreatedAccount, loadDirectory, observeDirectory,
+} from './user-directory-client.mjs';
 
-export function CommunityAdmin({ api, onExpire, currentUser, focusCreate = false }) {
-  const [users, setUsers] = useState([]),
-    [offset, setOffset] = useState(0);
+export function CommunityAdmin({ api, onExpire, currentUser, focusCreate = false, focusUser }) {
+  const [filters, setFilters] = useState({ query: focusUser ?? '', role: '', status: '', archived: false, offset: 0 });
+  const [page, setPage] = useState(null);
+  const [directoryError, setDirectoryError] = useState('');
+  const [created, setCreated] = useState(null);
+  const [activationTarget, setActivationTarget] = useState(null);
+  const directory = useRef(null);
+  const revealCreated = useRef(null);
+  const users = page?.items ?? [];
+  const archived = filters.archived;
   const [error, setError] = useState(''),
     [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false),
@@ -15,7 +26,6 @@ export function CommunityAdmin({ api, onExpire, currentUser, focusCreate = false
     createAccount.current.scrollIntoView({behavior: 'instant', block: 'start'});
     createAccount.current.querySelector('input')?.focus({preventScroll: true});
   }, [focusCreate, loading]);
-  const [archived, setArchived] = useState(false);
   const [pending, setPending] = useState(null);
   const [showPassword, setShowPassword] = useState(false);
   const dialog = useRef(null);
@@ -43,38 +53,57 @@ export function CommunityAdmin({ api, onExpire, currentUser, focusCreate = false
     if (e.status === 401) onExpire();
     else setError(e.message);
   };
+  const [reportOffset, setReportOffset] = useState(0);
+  const [reportError, setReportError] = useState('');
+  const [reportsLoading, setReportsLoading] = useState(true);
+
   useEffect(() => {
-    let active = true;
     setLoading(true);
-    setError('');
-    Promise.all([
-      api(`/v1/users?offset=${offset}&limit=20&archived=${archived}`),
-      api(`/v1/reports?offset=${offset}&limit=20`),
-    ])
-      .then(([u, r]) => {
-        if (active) {
-          setUsers(u);
-          setReports(r);
-        }
-      })
-      .catch((e) => {
-        if (active) fail(e);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [offset, revision, archived]);
+    setPage(null);
+    setDirectoryError('');
+    return observeDirectory(loadDirectory(api, filters), result => {
+      setPage(result);
+      setLoading(false);
+    }, failure => {
+      if (failure.status === 401) onExpire();
+      else setDirectoryError(failure.message);
+      setLoading(false);
+    });
+  }, [api, filters, revision, onExpire]);
+
+  useEffect(() => {
+    setReportError('');
+    setReportsLoading(true);
+    return observeDirectory(api('/v1/reports?offset=' + reportOffset + '&limit=20'), result => {
+      setReports(result);
+      setReportsLoading(false);
+    }, failure => {
+      if (failure.status === 401) onExpire();
+      else setReportError(failure.message);
+      setReportsLoading(false);
+    });
+  }, [api, reportOffset, revision, onExpire]);
+
+  useEffect(() => {
+    if (!revealCreated.current || !page?.items.some(user => user.username === revealCreated.current)) return;
+    revealCreated.current = null;
+    directory.current?.scrollIntoView({ block: 'start' });
+    directory.current?.focus({ preventScroll: true });
+  }, [page]);
+
+  function changeFilter(name, value) {
+    setFilters(previous => ({ ...previous, [name]: value, offset: 0,
+      status: name === 'archived' ? '' : name === 'status' ? value : previous.status }));
+  }
+
   async function save(action, message, clear) {
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      await action();
-      clear?.();
-      setNotice(message);
+      const outcome = await action();
+      clear?.(outcome);
+      setNotice(typeof message === 'function' ? message(outcome) : message);
       setRevision((v) => v + 1);
     } catch (e) {
       fail(e);
@@ -103,8 +132,23 @@ export function CommunityAdmin({ api, onExpire, currentUser, focusCreate = false
         Las cuentas, contactos y parentescos se comparten con la app. Verifica la identidad antes de
         autorizar un vínculo.
       </p>
-      <AccountInvitations api={api} users={users} onExpire={onExpire}/>
-      <label>Listado de cuentas<select value={archived ? 'archived' : 'current'} onChange={e=>{setArchived(e.target.value==='archived');setOffset(0);}}><option value="current">Cuentas registradas</option><option value="archived">Cuentas retiradas</option></select></label>
+      <AccountInvitations api={api} focusTarget={activationTarget} onExpire={onExpire}
+        onDirectoryChange={() => setRevision(value => value + 1)} />
+      <div ref={directory} tabIndex={-1} aria-label="Directorio de cuentas">
+        <label>Listado de cuentas<select value={archived ? 'archived' : 'current'}
+          onChange={e => changeFilter('archived', e.target.value === 'archived')}>
+          <option value="current">Cuentas registradas</option><option value="archived">Cuentas retiradas</option>
+        </select></label>
+        <label>Buscar cuenta<input type="search" maxLength={100} value={filters.query}
+          onChange={e => changeFilter('query', e.target.value)} /></label>
+        <label>Rol del directorio<select value={filters.role} onChange={e => changeFilter('role', e.target.value)}>
+          {DIRECTORY_ROLES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label>
+        {!archived && <label>Estado del directorio<select value={filters.status} onChange={e => changeFilter('status', e.target.value)}>
+          {DIRECTORY_STATES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label>}
+      </div>
+      {directoryError && <p role="alert" className="err">{created ? 'No se pudo actualizar el directorio. El alta ya fue confirmada. ' : ''}{directoryError}</p>}
       {pending && <dialog ref={dialog} className="account-dialog" aria-labelledby="account-action-title" onCancel={e=>{if(busy)e.preventDefault();else setPending(null);}}>
         <form onSubmit={e=>{
           e.preventDefault();
@@ -130,6 +174,8 @@ export function CommunityAdmin({ api, onExpire, currentUser, focusCreate = false
       {notice && (
         <p role="status" className="ok">
           {notice}
+          {created && <button type="button" disabled={busy}
+            onClick={() => setActivationTarget({ ...created, status: created.enabled ? 'ACTIVE' : 'PENDING' })}>Ir a activación</button>}
         </p>
       )}
       {loading ? (
@@ -154,7 +200,7 @@ export function CommunityAdmin({ api, onExpire, currentUser, focusCreate = false
                     <td>{u.username}</td>
                     <td>{u.name}</td>
                     <td>{u.role}</td>
-                    <td>{u.archived ? 'Retirada' : u.enabled ? 'Activa' : 'Deshabilitada'}</td>
+                    <td>{ACCOUNT_STATUS[u.status]}</td>
                     <td>
                       {!u.archived&&<button
                         disabled={
@@ -181,38 +227,35 @@ export function CommunityAdmin({ api, onExpire, currentUser, focusCreate = false
               </tbody>
             </table>
           </div>
-          {!users.length && <p>No hay cuentas en esta página.</p>}
-          <h3>Reportes de contactos</h3>
-          {!reports.length ? (
-            <p>No hay reportes en esta página.</p>
-          ) : (
-            <ul>
-              {reports.map((r, i) => (
-                <li key={i}>
-                  <dl>
-                    {Object.entries(r).map(([k, v]) => (
-                      <div key={k}>
-                        <dt>{k}</dt>
-                        <dd>{String(v ?? '')}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="pager">
-            <button disabled={busy || offset === 0} onClick={() => setOffset(offset - 20)}>
-              Anterior
-            </button>
-            <span>Página {offset / 20 + 1}</span>
-            <button
-              disabled={busy || (users.length < 20 && reports.length < 20)}
-              onClick={() => setOffset(offset + 20)}
-            >
-              Siguiente
-            </button>
-          </div>
+          {page?.total === 0 && <p>No hay cuentas para este filtro.</p>}
+          {page && <div className="pager" aria-label="Paginación de cuentas">
+            <button type="button" disabled={busy || !page.offset} onClick={() => setFilters(previous => ({
+              ...previous, offset: Math.max(0, page.offset - page.limit),
+            }))}>Anterior</button>
+            <span aria-live="polite">{page.items.length} en esta página · {page.total} resultados · Página {page.total ? Math.floor(page.offset / page.limit) + 1 : 0} de {page.pageCount}</span>
+            <button type="button" disabled={busy || !page.hasNext} onClick={() => setFilters(previous => ({
+              ...previous, offset: page.offset + page.limit,
+            }))}>Siguiente</button>
+          </div>}
+          {page && <p>Total global {page.summary.total} · Activas {page.summary.active} · Sin acceso {page.summary.inactive} · Retiradas {page.summary.archived}</p>}
+        </>
+      )}
+      <h3>Reportes de contactos</h3>
+      {reportError && <p role="alert" className="err">{reportError}</p>}
+      {reportsLoading ? <p role="status">Consultando reportes…</p> : !reportError && (
+        <>
+          {reports.length ? <ul>
+            {reports.map((report, index) => <li key={index}><dl>
+              {Object.entries(report).map(([key, value]) => <div key={key}>
+                <dt>{key}</dt><dd>{String(value ?? '')}</dd>
+              </div>)}
+            </dl></li>)}
+          </ul> : <p>No hay reportes en esta página.</p>}
+          {(reportOffset > 0 || reports.length === 20) && <div className="pager" aria-label="Paginación de reportes">
+            <button disabled={!reportOffset} onClick={() => setReportOffset(value => Math.max(0, value - 20))}>Anterior</button>
+            <span>Página {reportOffset / 20 + 1}</span>
+            <button disabled={reports.length < 20} onClick={() => setReportOffset(value => value + 20)}>Siguiente</button>
+          </div>}
         </>
       )}
       <fieldset disabled={busy} className="card" id="create-school-account" ref={createAccount} tabIndex={-1}>
@@ -226,9 +269,10 @@ export function CommunityAdmin({ api, onExpire, currentUser, focusCreate = false
               return;
             }
             save(
-              () =>
-                api('/v1/users', {
+              async () =>
+                confirmedAccount(await api('/v1/users', {
                   method: 'POST',
+                  expectedStatus: 201,
                   json: {
                     username: account.username,
                     name: account.name,
@@ -238,10 +282,14 @@ export function CommunityAdmin({ api, onExpire, currentUser, focusCreate = false
                     alumnoId: account.role === 'ALUMNO' ? id : null,
                     docenteId: account.role === 'DOCENTE' ? id : null,
                   },
-                }),
-              account.activationRequired ? 'Cuenta creada pendiente de activación. Selecciónala en Activación y recuperación para generar su invitación.' : 'Cuenta creada.',
-              () =>
-                setAccount({ ...account, password: '', username: '', name: '', academicId: '' }),
+                }), account),
+              saved => saved.enabled ? 'Cuenta creada. ' + saved.username : 'Cuenta creada pendiente de activación. ' + saved.username,
+              saved => {
+                revealCreated.current = saved.username;
+                setCreated(saved);
+                setFilters(focusCreatedAccount(saved));
+                setAccount(previous => ({ ...previous, password: '', username: '', name: '', academicId: '' }));
+              },
             );
           }}
         >

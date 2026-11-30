@@ -12,7 +12,8 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:appeals_tests;DB_CLOSE_DELAY=-1","main.admin.username=appeal_admin","main.admin.password=SyntheticAppealTest2026!"})
+@org.springframework.context.annotation.Import(pe.tecsup.main.AdminTestFixture.class)
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:appeals_tests;DB_CLOSE_DELAY=-1","test.admin.username=appeal_admin","test.admin.password=SyntheticAppealTest2026!"})
 @AutoConfigureMockMvc @Transactional
 class AppealIntegrationTest {
  @Autowired IdentityService users; @Autowired CommunicationService chat; @Autowired AppealService appeals; @Autowired MockMvc mvc; @Autowired JdbcTemplate db;

@@ -170,7 +170,7 @@ function App() {
         <header className="topbar">
           <RoleStrip role={profile?.rol||'Alumno'}/>
           <nav aria-label="Secciones académicas"><a href="#inicio">Inicio</a> · <a href={profile?.rol==='Familiar'?'#notas':'#cursos'}>{profile?.rol==='Familiar'?'Notas y libreta':'Cursos y notas'}</a> · <a href="#publicaciones">{profile?.rol==='Docente'?'Publicaciones':'Comunicados'}</a> · <a href="/bienvenida.html">Conoce COLEGIA</a></nav>
-          <div className="user-area"><a className="assistant-trigger" href="#ia"><Icon name="spark"/><span>Asistente COLEGIA</span><i className="stitch-spark"/></a>
+          <div className="user-area"><a className="assistant-trigger" href="/#ia" aria-label="Asistente COLEGIA" title="Asistente COLEGIA" aria-current={hash==='#ia'?'page':undefined}><Icon name="spark"/><span className="assistant-trigger-label">Asistente COLEGIA</span><i className="stitch-spark"/></a>
             <a className="notice-button" href="#avisos" aria-label="Ver avisos"><Icon name="bell"/>{notices.data?.some(n=>!n.read)&&<i className="notice-dot"/>}</a>
             <a className="header-avatar modern-avatar" href="#perfil" aria-label={'Mi cuenta: '+(profile?.nombre||'')} title={profile?.nombre}>{profile?.nombre.slice(0,1)||'C'}</a>
           </div>

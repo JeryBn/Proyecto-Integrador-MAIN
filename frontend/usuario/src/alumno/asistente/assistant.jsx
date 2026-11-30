@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {userApi,submissionKey} from '../datos/user-api.mjs';
+import {ApiError,createUserApi,userApi,submissionKey} from '../datos/user-api.mjs';
 import {assistantRecovery} from './assistant-model.mjs';
 export const emptyAssistant=()=>({question:'',attempt:null,answer:'',answeredQuestion:'',model:'',error:'',code:''});
 export function Assistant({draft,setDraft,compact=false}){
@@ -10,7 +10,15 @@ export function Assistant({draft,setDraft,compact=false}){
  async function send(e){e.preventDefault();if(lock.current||knownFailure||!draft.question.trim())return;
   const question=draft.question.trim(),attempt=submissionKey(draft.attempt,question);setDraft(old=>({...old,attempt,error:'',code:'',answer:'',model:'',answeredQuestion:''}));
   lock.current=true;setBusy(true);control.current=new AbortController();
-  try{const response=await userApi.call('/api/v1/assistant',{method:'POST',json:{clientKey:attempt.key,question},signal:control.current.signal});setDraft(old=>({...old,answer:response.answer,answeredQuestion:question,model:response.model,error:'',code:''}));}
+  try {
+   const signal=control.current.signal;
+   const profile=await userApi.call('/api/perfil',{signal});
+   if(!profile?.usuario)throw new ApiError('No se pudo confirmar la cuenta. Actualiza antes de volver a consultar.',0,'INVALID_RESPONSE');
+   const assistantApi=createUserApi({timeout:45000});
+   assistantApi.setIdentity(profile.usuario);
+   const response=await assistantApi.call('/api/v1/assistant',{method:'POST',json:{clientKey:attempt.key,question},signal});
+   setDraft(old=>({...old,answer:response.answer,answeredQuestion:question,model:response.model,error:'',code:''}));
+  }
   catch(e){setDraft(old=>({...old,error:e.message,code:e.code||'REQUEST_FAILED'}));}
   finally{lock.current=false;if(alive.current)setBusy(false);}
  }
@@ -19,10 +27,11 @@ export function Assistant({draft,setDraft,compact=false}){
   {busy&&<div className="assistant-feedback"><span role="status">Consultando…</span><button type="button" onClick={()=>control.current?.abort()}>Cancelar espera</button></div>}
   {draft.error&&<div className="assistant-feedback" role="alert"><p>{draft.error}</p>{knownFailure&&<button type="button" onClick={()=>setDraft(old=>({...emptyAssistant(),question:old.question}))}>Preparar nueva solicitud</button>}</div>}
   {draft.answer&&<article className="assistant-feedback assistant-answer"><strong>Respuesta del asistente</strong><p className="message-text">{draft.answer}</p><button type="button" onClick={()=>setDraft(emptyAssistant())}>Nueva consulta</button></article>}
-  <details className="assistant-privacy"><summary>Sobre tus consultas</summary><p>Tu consulta y tus cursos y horarios autorizados se envían al proveedor de IA configurado por el colegio. Evita incluir datos personales. Comprueba la información importante: las respuestas pueden contener errores.</p><small>{draft.question.length}/2000 caracteres · Hasta 20 consultas por cuenta cada 24 horas.</small></details>
+  <small>Las respuestas pueden contener errores.</small>
+  <details className="assistant-privacy"><summary>Sobre tus consultas</summary><p>Haz preguntas educativas generales y evita incluir datos personales.</p><small>{draft.question.length}/2000 caracteres · Hasta 20 consultas por cuenta cada 24 horas.</small></details>
  </section>;
  return <section className="user-panel assistant-panel" aria-label="Asistente académico"><h1>Asistente académico</h1>
-  <p>Tu consulta y los nombres de tus cursos y horarios autorizados se envían al proveedor de IA configurado por el colegio. No se envían tus chats ni contactos. Evita incluir datos personales. Comprueba la información importante: las respuestas pueden contener errores.</p>
+  <p>Haz preguntas educativas generales y evita incluir datos personales. Las respuestas pueden contener errores.</p>
   <form onSubmit={send}><label>Consulta académica<textarea required maxLength={2000} rows={5} disabled={busy} value={draft.question} onChange={e=>setDraft(old=>({...old,question:e.target.value}))}/></label><small>{draft.question.length}/2000 caracteres · Hasta 20 consultas por cuenta cada 24 horas</small>
    <div className="toolbar">{busy?<><p role="status">Consultando al servicio…</p><button type="button" onClick={()=>control.current?.abort()}>Cancelar espera de IA</button></>:<button disabled={!draft.question.trim()||knownFailure}>{same&&draft.attempt?'Recuperar respuesta de la misma solicitud':'Consultar'}</button>}
     <button type="button" disabled={busy} onClick={()=>setDraft(old=>({...emptyAssistant(),question:old.question}))}>Preparar nueva solicitud</button>

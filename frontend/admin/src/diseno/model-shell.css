@@ -73,7 +73,7 @@
 .modernism .model-grade-row meter{display:block;width:100%;height:20px;accent-color:#0062a0;}
 .modernism .model-text-link{font-weight:600;color:#0062a0;}
 @media(min-width:761px){.modernism .role-strip>span:not([aria-current]){display:block;}}
-@media(max-width:1100px) and (min-width:761px){.modernism .role-strip>span{padding-inline:10px;}.modernism .assistant-trigger span{display:none;}.modernism .user-area{gap:8px;}}
+@media(max-width:1100px) and (min-width:761px){.modernism .role-strip>span{padding-inline:10px;}.modernism .assistant-trigger>span:not(.colegia-icon){display:none;}.modernism .user-area{gap:8px;}}
 @media(max-width:760px){
  .modernism .sidebar,.modernism .admin-sidebar{width:100%;padding:0 16px 12px;}
  .modernism .sidebar .colegia-brand,.modernism .admin-sidebar .colegia-brand{height:60px;min-height:60px;margin:0;}
@@ -84,7 +84,7 @@
  .modernism .sidebar .primary-menu{padding-bottom:0;}
  .modernism .topbar,.modernism .admin-topbar{min-height:56px;height:56px;padding:0 16px;}
  .modernism .assistant-trigger{padding:8px;}
- .modernism .assistant-trigger>span,.modernism .assistant-trigger>.stitch-spark{display:none;}
+ .modernism .assistant-trigger>span:not(.colegia-icon),.modernism .assistant-trigger>.stitch-spark{display:none;}
  .modernism .user-area{gap:8px;}
  .modernism .content,.modernism #admin-content{padding:0 16px 32px;}
  .modernism #admin-content{padding-top:16px;}
@@ -145,6 +145,9 @@
 .modernism .admin-topbar-account{display:flex;align-items:center;gap:24px;}
 .modernism .admin-assistant-label{height:42px;background:#f2ea1e;color:#000420;border:1px solid #0062a0;box-shadow:0 4px 18px #f2ea1e22;white-space:nowrap;}
 .modernism .admin-assistant-label>.colegia-icon{font-size:16px;}
+.modernism .admin-assistant-panel{max-width:840px;margin:0 auto;}
+.modernism .admin-assistant-panel textarea{width:100%;resize:vertical;}
+.modernism .admin-assistant-answer{white-space:pre-wrap;overflow-wrap:anywhere;}
 .modernism .admin-notice-indicator{display:grid;place-items:center;width:24px;height:32px;color:#45464f;}
 .modernism .admin-notice-indicator .colegia-icon{font-size:20px;}
 .modernism .admin-topbar .modern-avatar{width:32px;height:32px;font-size:14px;background:#000420;color:#fff;}

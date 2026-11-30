@@ -15,7 +15,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.junit.jupiter.api.Assertions.*;
 import static org.hamcrest.Matchers.*;
 
-@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:identity_tests;DB_CLOSE_DELAY=-1","main.admin.username=admin_identity","main.admin.password=SyntheticIdentity2026!"})
+@org.springframework.context.annotation.Import(pe.tecsup.main.AdminTestFixture.class)
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:identity_tests;DB_CLOSE_DELAY=-1","test.admin.username=admin_identity","test.admin.password=SyntheticIdentity2026!"})
 @AutoConfigureMockMvc @Transactional
 class IdentityIntegrationTest {
  @Autowired MockMvc mvc;@Autowired ObjectMapper json;@Autowired IdentityService users;@Autowired AcademicService academic;

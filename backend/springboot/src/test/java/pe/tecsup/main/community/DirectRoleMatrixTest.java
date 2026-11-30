@@ -14,8 +14,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /** All unordered role pairs, with messages checked in both directions. */
+@org.springframework.context.annotation.Import(pe.tecsup.main.AdminTestFixture.class)
 @SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:role_matrix;DB_CLOSE_DELAY=-1",
- "main.admin.username=admin_matrix","main.admin.password=SyntheticMatrix2026!"})
+ "test.admin.username=admin_matrix","test.admin.password=SyntheticMatrix2026!"})
 @AutoConfigureMockMvc @Transactional
 class DirectRoleMatrixTest {
  @Autowired IdentityService users;

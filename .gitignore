@@ -38,3 +38,13 @@ deploy/oci/initial-access.txt
 **/.venv/
 .env.*
 !.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.sql.gz
+*.sql.bak
+*.dump
+*.gguf
+*.safetensors
+**/ollama-models/

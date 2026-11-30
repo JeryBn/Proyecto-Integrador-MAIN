@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 const TAMANO_PAGINA = 20;
 const FORMULARIO_VACIO = { id: '', name: '', teacherUsername: '', expectedVersion: null };
@@ -6,6 +6,7 @@ const FORMULARIO_VACIO = { id: '', name: '', teacherUsername: '', expectedVersio
 export const etiquetasDeAuditoria = {
   SCHOOL_YEAR_CREATED: 'Año escolar creado',
   CLASSROOM_CREATED: 'Aula creada',
+  CLASSROOM_UPDATED: 'Aula editada',
   CLASSROOM_COURSE_ASSIGNED: 'Curso asignado al aula',
   SCHOOL_ENROLLMENT_CREATED: 'Matrícula escolar registrada',
   SCHOOL_MARK_CREATED: 'Evaluación registrada',
@@ -28,6 +29,9 @@ export const etiquetasDeAuditoria = {
   CONTACT_APPROVED: 'Contacto autorizado',
   COURSE_CREATED: 'Curso creado',
   COURSE_UPDATED: 'Curso editado',
+  COURSE_ARCHIVED: 'Curso archivado',
+  COURSE_REACTIVATED: 'Curso reactivado',
+  COURSE_DELETED: 'Curso eliminado',
   ENROLLMENT_GRANTED: 'Matrícula registrada',
   ENROLLMENT_REVOKED: 'Matrícula revocada',
   TIMETABLE_CREATED: 'Horario registrado',
@@ -46,7 +50,9 @@ export const etiquetasDeAuditoria = {
   STATUS_REJECTED: 'Estado rechazado',
 };
 
-export function AcademicAdmin({ api, onExpire }) {
+export function AcademicAdmin({ api, onExpire, coursesOnly = false, onCoursesChange, teachers }) {
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState('ALL');
   const [cursos, setCursos] = useState([]);
   const [auditoria, setAuditoria] = useState([]);
   const [estudiantes, setEstudiantes] = useState([]);
@@ -62,6 +68,7 @@ export function AcademicAdmin({ api, onExpire }) {
   const [usuarioEstudiante, setUsuarioEstudiante] = useState('');
   const [formulario, setFormulario] = useState(FORMULARIO_VACIO);
   const [editando, setEditando] = useState(false);
+  const guardadoEnCurso = useRef(false);
 
   function mostrarError(errorDeApi) {
     if (errorDeApi.status === 401 || errorDeApi.status === 403) {
@@ -80,8 +87,8 @@ export function AcademicAdmin({ api, onExpire }) {
 
       try {
         const [listaCursos, historial] = await Promise.all([
-          api(`/v1/courses?offset=${inicioCursos}&limit=${TAMANO_PAGINA}`),
-          api(`/v1/audit?offset=${inicioAuditoria}&limit=${TAMANO_PAGINA}`),
+          api('/v1/courses?' + new URLSearchParams({offset: inicioCursos, limit: TAMANO_PAGINA, q: query, status})),
+          coursesOnly ? Promise.resolve([]) : api(`/v1/audit?offset=${inicioAuditoria}&limit=${TAMANO_PAGINA}`),
         ]);
 
         if (pantallaActiva) {
@@ -103,7 +110,7 @@ export function AcademicAdmin({ api, onExpire }) {
     return () => {
       pantallaActiva = false;
     };
-  }, [inicioCursos, inicioAuditoria, revision]);
+  }, [inicioCursos, inicioAuditoria, revision, query, status, coursesOnly]);
 
   useEffect(() => {
     let pantallaActiva = true;
@@ -139,6 +146,8 @@ export function AcademicAdmin({ api, onExpire }) {
   }
 
   async function guardar(accion, mensaje, alCompletar) {
+    if (guardadoEnCurso.current) return;
+    guardadoEnCurso.current = true;
     setGuardando(true);
     setError('');
     setAviso('');
@@ -153,6 +162,7 @@ export function AcademicAdmin({ api, onExpire }) {
     } catch (errorDeApi) {
       mostrarError(errorDeApi);
     } finally {
+      guardadoEnCurso.current = false;
       setGuardando(false);
     }
   }
@@ -162,7 +172,7 @@ export function AcademicAdmin({ api, onExpire }) {
     setFormulario({
       id: String(curso.id),
       name: curso.name,
-      teacherUsername: '',
+      teacherUsername: teachers?.find(teacher => teacher.docente_id === curso.teacherId)?.username ?? '',
       expectedVersion: curso.version,
     });
     setAviso('Indica el usuario docente para confirmar la asignación.');
@@ -171,6 +181,24 @@ export function AcademicAdmin({ api, onExpire }) {
   function prepararCursoNuevo() {
     setEditando(false);
     setFormulario(FORMULARIO_VACIO);
+  }
+
+  function cambiarEstadoCurso(curso, eliminar = false) {
+    const archivar = !curso.archived && !eliminar;
+    if (eliminar && !window.confirm(`¿Eliminar «${curso.name}» definitivamente? Sólo se puede eliminar si no tiene dependencias ni historial académico.`)) return;
+    if (archivar && !window.confirm(`¿Archivar «${curso.name}»? Se conservarán sus asignaciones y su información histórica.`)) return;
+    const json = {expectedVersion: curso.version};
+    if (!eliminar) json.archived = archivar;
+    guardar(
+      () => api(`/v1/courses/${curso.id}`, {method: eliminar ? 'DELETE' : 'PATCH', json}),
+      eliminar ? 'Curso eliminado.' : archivar ? 'Curso archivado.' : 'Curso reactivado.',
+      () => {
+        if (formulario.id === String(curso.id)) prepararCursoNuevo();
+        if (eliminar && cursoSeleccionado === String(curso.id)) setCursoSeleccionado('');
+        setInicioCursos(0);
+        onCoursesChange?.();
+      },
+    );
   }
 
   function seleccionarCurso(curso) {
@@ -197,7 +225,7 @@ export function AcademicAdmin({ api, onExpire }) {
     guardar(
       () => api(ruta, { method: metodo, json: { ...formulario, id } }),
       'Curso guardado.',
-      prepararCursoNuevo,
+      () => { prepararCursoNuevo(); setInicioCursos(0); setQuery(''); onCoursesChange?.(); },
     );
   }
 
@@ -233,7 +261,14 @@ export function AcademicAdmin({ api, onExpire }) {
 
   return (
     <section aria-label="Administración académica">
-      <h2>Cursos y matrículas</h2>
+      <h2>{coursesOnly ? 'Catálogo de cursos' : 'Cursos y matrículas'}</h2>
+      <label>Buscar curso<input type="search" maxLength={100} value={query}
+        placeholder="Nombre o ID del curso" onChange={event => { setQuery(event.target.value); setInicioCursos(0); }} /></label>
+      <label>Estado del curso<select value={status} onChange={event => { setStatus(event.target.value); setInicioCursos(0); }}>
+        <option value="ALL">Todos</option>
+        <option value="ACTIVE">Activos</option>
+        <option value="ARCHIVED">Archivados</option>
+      </select></label>
       {error && (
         <p role="alert" className="err">
           {error}
@@ -245,7 +280,7 @@ export function AcademicAdmin({ api, onExpire }) {
         </p>
       )}
       <button disabled={guardando} onClick={actualizarPantalla}>
-        Actualizar cursos y auditoría
+        {coursesOnly ? "Actualizar cursos" : "Actualizar cursos y auditoría"}
       </button>
 
       {cargando ? (
@@ -259,6 +294,7 @@ export function AcademicAdmin({ api, onExpire }) {
                 <th>ID</th>
                 <th>Curso</th>
                 <th>Docente</th>
+                <th>Estado</th>
                 <th>Acciones</th>
               </tr>
             </thead>
@@ -268,13 +304,18 @@ export function AcademicAdmin({ api, onExpire }) {
                   <td>{curso.id}</td>
                   <td>{curso.name}</td>
                   <td>{curso.teacher}</td>
+                  <td>{curso.archived ? 'Archivado' : 'Activo'}</td>
                   <td>
                     <button disabled={guardando} onClick={() => prepararEdicion(curso)}>
                       Editar {curso.name}
                     </button>
-                    <button disabled={guardando} onClick={() => seleccionarCurso(curso)}>
-                      Matrículas de {curso.name}
+                    <button type="button" disabled={guardando} onClick={() => cambiarEstadoCurso(curso)}>
+                      {curso.archived ? 'Reactivar' : 'Archivar'}
                     </button>
+                    <button type="button" disabled={guardando} onClick={() => cambiarEstadoCurso(curso, true)}>Eliminar</button>
+                    {!coursesOnly && <button disabled={guardando} onClick={() => seleccionarCurso(curso)}>
+                      Matrículas de {curso.name}
+                    </button>}
                   </td>
                 </tr>
               ))}
@@ -324,13 +365,17 @@ export function AcademicAdmin({ api, onExpire }) {
           </label>
           <label>
             Usuario del docente responsable
-            <input
+            {teachers ? <select required value={formulario.teacherUsername}
+              onChange={event => setFormulario({ ...formulario, teacherUsername: event.target.value })}>
+              <option value="">Selecciona un docente</option>
+              {teachers.map(t => <option key={t.username} value={t.username}>{t.display_name} · {t.username}</option>)}
+            </select> :             <input
               required
               value={formulario.teacherUsername}
               onChange={(evento) =>
                 setFormulario({ ...formulario, teacherUsername: evento.target.value })
               }
-            />
+            />}
           </label>
           <p>
             Solo cuentas docentes activas. Si el curso cambió en otra sesión, actualiza y vuelve a
@@ -392,6 +437,7 @@ export function AcademicAdmin({ api, onExpire }) {
         </section>
       )}
 
+      {!coursesOnly && <>
       <h3>Auditoría de cambios</h3>
       <p>
         Acceso exclusivo de administración. Registra actor, acción, objeto y fecha; no muestra
@@ -440,6 +486,7 @@ export function AcademicAdmin({ api, onExpire }) {
           Auditoría siguiente
         </button>
       </div>
+      </>}
     </section>
   );
 }

@@ -27,6 +27,17 @@ class TeacherAndStatusUiTest {
   Evidence.capture("19_profesor_edita_notas.png")
   val student=MainApi("http://127.0.0.1:8088");student.login("alumno","MainDemo2026!")
   assertEquals("18.5",student.grades().flatMap{it.grades}.first{it.assessment==label}.score);student.logout()
+  val teacher=MainApi("http://127.0.0.1:8088")
+  teacher.login("docente_revision","MainReview2026!")
+  try {
+   val before=teacher.teachingGrades(1L).first{it.studentId==1L}.grades.first{it.assessment==label}
+   val revision=requireNotNull(before.version)
+   teacher.saveGrade(1L,1L,label,"19","20",revision)
+   try{teacher.saveGrade(1L,1L,label,"10","20",revision);fail("Se aceptó una revisión obsoleta")}
+   catch(expected:GradeConflict){assertTrue(expected.message.orEmpty().isNotBlank())}
+   val winner=teacher.teachingGrades(1L).first{it.studentId==1L}.grades.first{it.assessment==label}
+   assertEquals("19",winner.score);assertEquals(revision+1L,requireNotNull(winner.version))
+  } finally {teacher.logout()}
  }
  @Test fun imageViewerAndTextStateRespectReviewBeforeDelivery(){
   val admin=AdminTestApi();admin.post("/api/admin/v1/contacts",JSONObject().put("first","alumno").put("second","otro"))

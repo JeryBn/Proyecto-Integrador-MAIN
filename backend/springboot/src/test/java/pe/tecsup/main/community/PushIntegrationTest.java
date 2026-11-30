@@ -9,7 +9,8 @@ import static org.junit.jupiter.api.Assertions.*;import static org.mockito.Mocki
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
-@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:push_tests;DB_CLOSE_DELAY=-1","MAIN_PUSH_ENABLED=true","MAIN_PUSH_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","main.push.interval-ms=3600000","main.admin.username=admin_push","main.admin.password=SyntheticPushTest2026!"})
+@org.springframework.context.annotation.Import(pe.tecsup.main.AdminTestFixture.class)
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:push_tests;DB_CLOSE_DELAY=-1","MAIN_PUSH_ENABLED=true","MAIN_PUSH_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","main.push.interval-ms=3600000","test.admin.username=admin_push","test.admin.password=SyntheticPushTest2026!"})
 @AutoConfigureMockMvc @Transactional
 class PushIntegrationTest {
  @Autowired PushService push;@Autowired NotificationService notices;@Autowired CommunicationService chat;@Autowired IdentityService users;
