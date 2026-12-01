@@ -21,7 +21,8 @@ npm --prefix frontend/admin run dev
 
 - [Portal escolar](http://127.0.0.1:5173/) y [portada pública](http://127.0.0.1:5173/bienvenida.html).
 - [Administración](http://127.0.0.1:5174/).
-- Android sigue usando el backend local por el puerto 8088.
+- Android usa el portal escolar y el mismo panel React que el navegador. En el emulador de desarrollo ejecuta `adb reverse tcp:5173 tcp:5173`, `adb reverse tcp:5174 tcp:5174` y `adb reverse tcp:8088 tcp:8088`. Abre **Administración** en la app e ingresa con una cuenta administrativa.
+- Para habilitar el panel en el APK de entrega, configura `MAIN_ADMIN_PUBLIC_ORIGIN` con el origen HTTPS del panel que sirve `/admin.html` y su API Django. La cuenta escolar y la administrativa conservan sesiones independientes.
 
 Si el backend corre en otro puerto, establece `API_PROXY_TARGET` en la terminal del portal correspondiente antes de arrancarlo. Los servidores de desarrollo escuchan solo en la máquina local.
 

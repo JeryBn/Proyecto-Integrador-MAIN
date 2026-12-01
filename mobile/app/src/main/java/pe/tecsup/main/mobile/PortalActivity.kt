@@ -25,12 +25,32 @@ class PortalActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val origin = Uri.parse(BuildConfig.PORTAL_ORIGIN)
+        val adminOrigin = Uri.parse(BuildConfig.ADMIN_PORTAL_ORIGIN)
+        val adminAvailable = adminOrigin.host != null
+        val schoolUrl = origin.buildUpon().path("/").build().toString()
+        val adminUrl = adminOrigin.buildUpon().path("/admin.html").build().toString()
+        var showingAdmin = savedInstanceState?.getBoolean("showingAdmin") == true && adminAvailable
+        fun startUrl() = if (showingAdmin) adminUrl else schoolUrl
         val nativeTools = Button(this).apply {
             text = "Herramientas de Android"
             isAllCaps = false
             setOnClickListener { startActivity(Intent(this@PortalActivity, MainActivity::class.java)) }
         }
         val browser = WebView(this).also { webView = it }
+        val switchPortal = Button(this).apply {
+            isAllCaps = false
+            visibility = if (adminAvailable) View.VISIBLE else View.GONE
+        }
+        fun updatePortalControls() {
+            switchPortal.text = if (showingAdmin) "Portal escolar" else "Administración"
+            nativeTools.visibility = if (showingAdmin) View.GONE else View.VISIBLE
+        }
+        switchPortal.setOnClickListener {
+            showingAdmin = !showingAdmin
+            updatePortalControls()
+            browser.loadUrl(startUrl())
+        }
+        updatePortalControls()
         val errorPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -46,9 +66,7 @@ class PortalActivity : ComponentActivity() {
                 text = "Reintentar"
                 isAllCaps = false
                 setOnClickListener {
-                    if (origin.host != null) {
-                        browser.loadUrl(origin.toString() + "/")
-                    }
+                    if (origin.host != null) browser.loadUrl(startUrl())
                 }
             })
         }
@@ -62,7 +80,10 @@ class PortalActivity : ComponentActivity() {
             }
             addView(browser, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(errorPanel, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(nativeTools, LinearLayout.LayoutParams(-1, -2))
+            addView(LinearLayout(context).apply {
+                addView(nativeTools, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(switchPortal, LinearLayout.LayoutParams(0, -2, 1f))
+            }, LinearLayout.LayoutParams(-1, -2))
         })
         fun showError() {
             browser.visibility = View.GONE
@@ -80,12 +101,23 @@ class PortalActivity : ComponentActivity() {
             mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
         browser.webViewClient = object : WebViewClient() {
+            private fun Uri.matchesOrigin(expected: Uri): Boolean =
+                expected.host != null && userInfo == null && scheme == expected.scheme &&
+                    host == expected.host && effectivePort() == expected.effectivePort()
+
+            private fun Uri.effectivePort(): Int = if (port != -1) port else if (scheme == "https") 443 else 80
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val target = request.url
-                return target.scheme != origin.scheme || target.host != origin.host || target.port != origin.port
+                return !target.matchesOrigin(origin) && !target.matchesOrigin(adminOrigin)
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                val page = Uri.parse(url)
+                showingAdmin = page.matchesOrigin(adminOrigin) &&
+                    (!page.matchesOrigin(origin) || page.path == "/admin.html" || page.path == "/moderation.html")
+                updatePortalControls()
+                view.tag = showingAdmin
                 errorPanel.visibility = View.GONE
                 view.visibility = View.VISIBLE
             }
@@ -104,11 +136,12 @@ class PortalActivity : ComponentActivity() {
             }
         })
         if (savedInstanceState == null || browser.restoreState(savedInstanceState) == null) {
-            browser.loadUrl(origin.toString() + "/")
+            browser.loadUrl(startUrl())
         }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("showingAdmin", webView?.tag == true)
         webView?.saveState(outState)
         super.onSaveInstanceState(outState)
     }

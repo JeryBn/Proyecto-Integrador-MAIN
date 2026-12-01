@@ -14,13 +14,17 @@ val deliveryAlias = System.getenv("MAIN_SIGNING_KEY_ALIAS")
 val deliveryKeyPassword = System.getenv("MAIN_SIGNING_KEY_PASSWORD")
 val deliveryReady = listOf(deliveryStore, deliveryStorePassword, deliveryAlias, deliveryKeyPassword).all { !it.isNullOrBlank() }
 val deliveryOrigin = System.getenv("MAIN_PUBLIC_ORIGIN").orEmpty().trim().trimEnd('/')
+val adminOrigin = System.getenv("MAIN_ADMIN_PUBLIC_ORIGIN").orEmpty().trim().trimEnd('/')
 val campusName = System.getenv("MAIN_CAMPUS_NAME")?.trim()?.takeIf { it.isNotEmpty() } ?: "COLEGIA"
 val campusColor = System.getenv("MAIN_CAMPUS_COLOR")?.takeIf { it.matches(Regex("#[0-9a-fA-F]{6}")) } ?: "#087f68"
-val deliveryUri = runCatching { URI(deliveryOrigin) }.getOrNull()
-val deliveryOriginReady = deliveryUri != null && deliveryUri.scheme == "https" &&
-    deliveryUri.host != null && deliveryUri.rawUserInfo == null && deliveryUri.rawQuery == null &&
-    deliveryUri.rawFragment == null && deliveryUri.rawPath.isEmpty() &&
-    (deliveryUri.port == -1 || deliveryUri.port in 1..65535)
+fun isHttpsOrigin(value: String): Boolean {
+    val uri = runCatching { URI(value) }.getOrNull() ?: return false
+    return uri.scheme == "https" && uri.host != null && uri.rawUserInfo == null &&
+        uri.rawQuery == null && uri.rawFragment == null && uri.rawPath.isEmpty() &&
+        (uri.port == -1 || uri.port in 1..65535)
+}
+val deliveryOriginReady = isHttpsOrigin(deliveryOrigin)
+val adminOriginReady = isHttpsOrigin(adminOrigin)
 
 android {
     namespace = "pe.tecsup.main.mobile"
@@ -35,6 +39,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "SERVER_ORIGIN", if (deliveryOriginReady) "\"$deliveryOrigin\"" else "\"\"")
         buildConfigField("String", "PORTAL_ORIGIN", JsonOutput.toJson(if (deliveryOriginReady) deliveryOrigin else ""))
+        buildConfigField("String", "ADMIN_PORTAL_ORIGIN", JsonOutput.toJson(if (adminOriginReady) adminOrigin else ""))
         buildConfigField("String", "CAMPUS_NAME", JsonOutput.toJson(campusName))
         buildConfigField("String", "CAMPUS_COLOR", JsonOutput.toJson(campusColor))
     }
@@ -51,6 +56,7 @@ android {
         getByName("debug") {
             buildConfigField("String", "SERVER_ORIGIN", JsonOutput.toJson("http://127.0.0.1:8088"))
             buildConfigField("String", "PORTAL_ORIGIN", JsonOutput.toJson("http://127.0.0.1:5173"))
+            buildConfigField("String", "ADMIN_PORTAL_ORIGIN", JsonOutput.toJson("http://127.0.0.1:5174"))
         }
         getByName("release") { if(deliveryReady) signingConfig = signingConfigs.getByName("delivery") }
     }
@@ -64,6 +70,9 @@ android {
 tasks.matching { it.name == "packageRelease" || it.name == "packageReleaseBundle" }.configureEach {
     doFirst {
         require(deliveryOriginReady) { "Configura MAIN_PUBLIC_ORIGIN con la URL HTTPS de MAIN, sin rutas ni credenciales." }
+        require(adminOrigin.isEmpty() || adminOriginReady) {
+            "Configura MAIN_ADMIN_PUBLIC_ORIGIN con el origen HTTPS del panel, sin rutas ni credenciales."
+        }
         require(deliveryReady && file(deliveryStore!!).isFile) {
             "Configura las cuatro variables MAIN_SIGNING_* y el archivo de firma antes de generar una entrega."
         }
